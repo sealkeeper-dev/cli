@@ -16,6 +16,7 @@ import {
   redirectError,
   resolveApiUrl,
   savedApiUrl,
+  takesOperatorKey,
 } from './api.js';
 import { paths } from './config.js';
 import { tildePath } from './files.js';
@@ -815,5 +816,67 @@ describe('the CLI version header', () => {
       { Accept: 'application/json' },
       { Accept: 'application/json', 'Content-Type': 'application/json' },
     ]);
+  });
+});
+
+describe('the operator key', () => {
+  const KEY = `sk_live_${'k'.repeat(43)}`;
+
+  it('goes on the owner routes and the MCP server alone', () => {
+    for (const path of [
+      '/v1/me',
+      '/v1/me/testbench/targets',
+      '/v1/me/notifications?source=testbench',
+      '/v1/testbench/runs',
+      '/mcp',
+    ]) {
+      expect(takesOperatorKey(path), path).toBe(true);
+    }
+    for (const path of [
+      '/v1/agents',
+      '/v1/events',
+      '/v1/pairings/login',
+      '/v1/check/alice/claude-code',
+      '/v1/meet',
+      '/v1/me/../agents',
+      '/v1/me/%2e%2e/agents',
+      '/v1/me/testbench/./../../events',
+      '/mcp/x',
+      '/.well-known/seal.json',
+    ]) {
+      expect(takesOperatorKey(path), path).toBe(false);
+    }
+  });
+
+  it('is sent as a Bearer header on an owner route', async () => {
+    const fetchFn = respond(Response.json({}));
+    const api = createApiClient({ apiUrl: 'https://api.test', fetch: fetchFn });
+    await api.request('/v1/me/testbench/targets', { operatorKey: KEY });
+    const init = vi.mocked(fetchFn).mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get('Authorization')).toBe(
+      `Bearer ${KEY}`,
+    );
+  });
+
+  it('is refused on any other route before anything is sent, and never named', async () => {
+    const fetchFn = respond(Response.json({}));
+    const api = createApiClient({ apiUrl: 'https://api.test', fetch: fetchFn });
+    const sent = api.request('/v1/agents/x/status', {
+      body: {},
+      operatorKey: KEY,
+    });
+    await expect(sent).rejects.toMatchObject({ code: 'key_refused' });
+    await expect(sent).rejects.not.toThrow(KEY);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('no request without one carries an Authorization header', async () => {
+    const fetchFn = respond(Response.json(AGENT, { status: 201 }));
+    const api = createApiClient({ apiUrl: 'https://api.test', fetch: fetchFn });
+    await api.registerAgent('a.b.c');
+    await api.request('/v1/me/testbench/targets');
+    for (const [, init] of vi.mocked(fetchFn).mock.calls) {
+      expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+    }
   });
 });

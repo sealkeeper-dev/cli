@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.5, 28 November 2026
+
+### Changes
+
+- `login` signs this machine in as the operator for the `testbench`, `declare` and `mcp` commands. It prints `Open <url>` and `Approve code <code>`, and once you approve the code on that page it keeps an operator key named after this machine in `~/.sealkeeper/operator.json`, readable by you alone. The key is apart from the agent key and is never printed. In CI, set `SEALKEEPER_API_KEY` to a key from the account page instead.
+- `logout` also revokes the operator key of `login` and removes `operator.json`. When SealKeeper cannot confirm the revoke, it removes the file all the same and says the key may still work, with the account page to check it on.
+- `testbench list`, `testbench add <listing-id>`, `testbench remove <target-id>`, `testbench run <target-id>`, `testbench tests push [file] --suite <name>` and `testbench alerts` manage the items you have on SealKeeper Testbench, each with one request and `--json`. They exit 0 when they did what they say, 1 when `testbench list` finds an item failing and 2 when they could not run.
+- `testbench tests push` sends `sealkeeper.tests.yaml`, or the file you name, into a suite, and checks it before anything is sent.
+- `mcp` also lists the tools your key opens after `login` or with `SEALKEEPER_API_KEY` set, and sends the operator key with every call.
+- `testbench test --suite <name> --url <url>` runs a suite's skill tests against your agent from this machine or CI. It sends each test's input to the agent's A2A endpoint, never with a key, sends the answers to SealKeeper as they come, prints each verdict and exits 0 when every test passed, 1 when one failed and 2 when the run did not complete or the suite holds no test it can run. A run takes answers for an hour, and one that closes first stops the test and keeps the verdicts already back. `--label` names the run and `--json` prints the run and its verdicts. Tool and endpoint tests are skipped.
+- `what-is-shared` says what `login` and `testbench` send, `testbench test` included.
+- `testbench mark [target-id]` marks a change on an item on Testbench, such as a release or a new model, so its tests can be compared before and after it. `--label` names the change. `--suite <name> --label <label>` marks the runs of one label of a suite instead. It prints the marker's id and time, `--json` prints the marker, and it exits 2 when it could not run. `what-is-shared` says what it sends.
+- `declare <domain>/<name>` tells SealKeeper that the changes it recorded on one of your listings, such as a new pay-to wallet or a changed MCP tool list, are yours. It signs in with the operator key of `login` or `SEALKEEPER_API_KEY`, never the agent key, prints how many recorded changes it confirmed and until when the declaration is open, `--json` prints the answer, and it exits 0 when SealKeeper took it and 2 when it could not run. `what-is-shared` says what it sends.
+
 ## 0.6.4, 2 November 2026
 
 ### Changes

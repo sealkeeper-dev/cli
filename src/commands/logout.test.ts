@@ -26,6 +26,7 @@ import {
 } from '../config.js';
 import { createKey, loadKey } from '../identity.js';
 import { appendEvent, writeCursor } from '../log.js';
+import { operatorFilePath, writeOperatorFile } from '../operator-key.js';
 import { saveOperatorSlug } from '../operator-slug.js';
 import { createProgram } from '../program.js';
 import { ensurePromptSecret } from '../prompt-secret.js';
@@ -46,12 +47,16 @@ const runner: Runner = async (file, args) => {
   return { code: 0, stdout: '', stderr: '' };
 };
 
+// The network logout's requests reach, none unless a test sets one.
+const noNetwork = (() => {
+  throw new Error('no network');
+}) as unknown as typeof fetch;
+let network: typeof fetch = noNetwork;
+
 async function run(...args: string[]): Promise<RunResult> {
   const program = createProgram({
     routine: {
-      fetch: (() => {
-        throw new Error('no network');
-      }) as unknown as typeof fetch,
+      fetch: (...a) => network(...a),
       run: runner,
       platform: () => 'darwin',
       homedir: () => paths().home,
@@ -538,6 +543,141 @@ describe('logout', () => {
     expect(printed.keyCopies).toEqual([bak]);
     expect(printed.removed).not.toContain('key');
     expect(await exists(bak)).toBe(false);
+  });
+
+  describe('the operator key of login', () => {
+    const KEY = `sk_live_${'k'.repeat(43)}`;
+    let root: string;
+    let sent: { url: string; method: string; auth: string | null }[];
+    let answer: () => Response;
+
+    beforeEach(async () => {
+      root = await mkdtemp(join(tmpdir(), 'sealkeeper-logout-root-'));
+      vi.stubEnv('SEALKEEPER_ROOT', root);
+      vi.stubEnv('SEALKEEPER_API_KEY', '');
+      sent = [];
+      answer = () => new Response(null, { status: 204 });
+      network = (async (input: string | URL | Request, init?: RequestInit) => {
+        sent.push({
+          url: String(input),
+          method: init?.method ?? 'GET',
+          auth: new Headers(init?.headers).get('Authorization'),
+        });
+        return answer();
+      }) as typeof fetch;
+      await writeOperatorFile(
+        {
+          key: KEY,
+          id: '0b9f6c1e-3a5d-4c7e-9f20-6d1a2b3c4d5e',
+          name: 'laptop',
+          prefix: KEY.slice(0, 12),
+          apiUrl: 'https://api.made.test',
+        },
+        root,
+      );
+    });
+
+    afterEach(async () => {
+      network = noNetwork;
+      await rm(root, { recursive: true, force: true });
+    });
+
+    const which = `the operator key ${KEY.slice(0, 12)} named laptop`;
+    const revoked = `revoked ${which} and removed it from this machine`;
+    const unsure = (what: string) =>
+      `removed ${what} from this machine, but SealKeeper did not confirm it is revoked, so it may still work. Check it and revoke it at https://sealkeeper.run/me/account`;
+
+    it('revokes the key with itself, on the API that made it, then removes the file with the session', async () => {
+      await initialise();
+      vi.stubEnv('SEALKEEPER_API_URL', 'https://api.other.test');
+      const { code, out } = await run('logout');
+      expect(code).toBe(0);
+      expect(sent).toEqual([
+        {
+          url: 'https://api.made.test/v1/me/key/revoke',
+          method: 'POST',
+          auth: `Bearer ${KEY}`,
+        },
+      ]);
+      expect(await exists(operatorFilePath(root))).toBe(false);
+      expect(out.trimEnd().split('\n').at(-1)).toBe(revoked);
+      expect(out).not.toContain(KEY);
+      expect(await exists(p.key)).toBe(true);
+    });
+
+    it('is revoked and removed without an agent, and --json names it', async () => {
+      const { code, out } = await run('logout', '--json');
+      expect(code).toBe(0);
+      expect(JSON.parse(out)).toEqual({
+        loggedOut: false,
+        removed: [],
+        operatorKey: {
+          prefix: KEY.slice(0, 12),
+          name: 'laptop',
+          revoked: true,
+        },
+      });
+      expect(await exists(operatorFilePath(root))).toBe(false);
+    });
+
+    it('is revoked and removed without an agent, saying so in place of not initialised', async () => {
+      const { out } = await run('logout');
+      expect(out).toBe(`${revoked}\n`);
+    });
+
+    it('still removes the file when the revoke is refused or gets no answer, and says the key may still work', async () => {
+      answer = () =>
+        Response.json(
+          { error: { code: 'invalid_key', message: 'not valid' } },
+          { status: 401 },
+        );
+      const refused = await run('logout');
+      expect(refused.code).toBe(0);
+      expect(refused.out).toBe(`${unsure(which)}\n`);
+      expect(await exists(operatorFilePath(root))).toBe(false);
+
+      await writeOperatorFile(
+        {
+          key: KEY,
+          id: '0b9f6c1e-3a5d-4c7e-9f20-6d1a2b3c4d5e',
+          name: 'laptop',
+          prefix: KEY.slice(0, 12),
+          apiUrl: 'https://api.made.test',
+        },
+        root,
+      );
+      network = noNetwork;
+      const offline = await run('logout', '--json');
+      expect(JSON.parse(offline.out).operatorKey).toEqual({
+        prefix: KEY.slice(0, 12),
+        name: 'laptop',
+        revoked: false,
+      });
+      expect(await exists(operatorFilePath(root))).toBe(false);
+    });
+
+    it('never revokes the key of SEALKEEPER_API_KEY, and sends nothing without a file', async () => {
+      await rm(operatorFilePath(root));
+      vi.stubEnv('SEALKEEPER_API_KEY', `sk_live_${'e'.repeat(43)}`);
+      const { out } = await run('logout');
+      expect(out).toBe('not initialised, nothing to log out\n');
+      expect(sent).toEqual([]);
+    });
+
+    it('stays, and sends nothing, when --delete-key without --yes refuses', async () => {
+      await initialise();
+      expect((await run('logout', '--delete-key')).code).toBe(1);
+      expect(await exists(operatorFilePath(root))).toBe(true);
+      expect(sent).toEqual([]);
+    });
+
+    it('a file that does not read is removed with nothing sent', async () => {
+      await writeFile(operatorFilePath(root), 'not json');
+      const { out } = await run('logout');
+      expect(out).toBe(`${unsure('the operator key')}\n`);
+      expect(await exists(operatorFilePath(root))).toBe(false);
+      expect(sent).toEqual([]);
+    });
   });
 
   it('without config or key, --delete-key alone says there is nothing to log out', async () => {

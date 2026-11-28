@@ -73,7 +73,7 @@ describe('what-is-shared names every request that carries the fingerprint', () =
 
 // Every command a person or an agent can run. Those that send nothing are
 // the only ones the list may leave out.
-const SENDS_NOTHING = ['logout', 'what-is-shared'];
+const SENDS_NOTHING = ['what-is-shared'];
 
 describe('what-is-shared names every command that sends', () => {
   it('has a line for each command but the ones that send nothing', () => {

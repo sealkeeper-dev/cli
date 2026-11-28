@@ -11,6 +11,7 @@ import {
 } from '@sealkeeper/schema';
 import { type Command, CommanderError } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { writeOperatorFile } from '../operator-key.js';
 import { createProgram } from '../program.js';
 import { VERSION } from '../version.js';
 import { mcpLines } from './mcp.js';
@@ -59,18 +60,19 @@ describe('sealkeeper mcp', () => {
   let serverKey: Keypair;
   let keysFile: string;
   let requests: { url: string; body: unknown }[];
-  let reply: () => Response;
+  // The Authorization header of each request, null for none.
+  let auths: (string | null)[];
+  let reply: (body: unknown) => Response;
 
   const fetchFn = (async (
     input: string | URL | Request,
     init?: RequestInit,
   ) => {
-    requests.push({
-      url: String(input),
-      body:
-        init?.body === undefined ? undefined : JSON.parse(String(init.body)),
-    });
-    return reply();
+    const body =
+      init?.body === undefined ? undefined : JSON.parse(String(init.body));
+    requests.push({ url: String(input), body });
+    auths.push(new Headers(init?.headers).get('Authorization'));
+    return reply(body);
   }) as typeof fetch;
 
   const seal = () =>
@@ -149,6 +151,7 @@ describe('sealkeeper mcp', () => {
     home = await mkdtemp(join(tmpdir(), 'sealkeeper-mcp-'));
     vi.stubEnv('SEALKEEPER_HOME', home);
     vi.stubEnv('SEALKEEPER_API_URL', API_URL);
+    vi.stubEnv('SEALKEEPER_API_KEY', '');
     serverKey = await generateKeypair();
     keysFile = join(home, 'seal.json');
     await writeFile(
@@ -166,6 +169,7 @@ describe('sealkeeper mcp', () => {
       }),
     );
     requests = [];
+    auths = [];
     reply = () => Response.json({ error: 'unexpected' }, { status: 500 });
   });
 
@@ -338,6 +342,7 @@ describe('sealkeeper mcp', () => {
       },
     ]);
     expect(answers).toEqual([{ jsonrpc: '2.0', id: 9, result: apiResult }]);
+    expect(auths).toEqual([null]);
   });
 
   it('get_trust forwards a handle, and arguments as they came, which the API checks', async () => {
@@ -514,6 +519,165 @@ describe('sealkeeper mcp', () => {
       },
       { jsonrpc: '2.0', id: 14, result: {} },
     ]);
+  });
+
+  describe('with the operator key of login', () => {
+    const KEY = `sk_live_${'k'.repeat(43)}`;
+    const WATCH_LIST = {
+      name: 'testbench_list',
+      title: 'List items on Testbench',
+      description: 'Lists the items on Testbench.',
+      inputSchema: { type: 'object', properties: {} },
+      annotations: { readOnlyHint: true },
+    };
+    const list = (id: number) =>
+      JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/list' });
+    const toolResult = {
+      content: [
+        { type: 'text', text: '0 items on Testbench.' },
+        { type: 'text', text: JSON.stringify({ items: [] }) },
+      ],
+      structuredContent: { items: [] },
+    };
+    let root: string;
+
+    // The API's MCP server for a key. tools/list answers the open tools
+    // and testbench_list, and a call answers toolResult.
+    const keyedApi = (body: unknown) => {
+      const method = (body as { method: string }).method;
+      if (method === 'tools/list') {
+        return Response.json({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            tools: [
+              { name: 'find_agents' },
+              { name: 'get_trust' },
+              { name: 'verify_seal' },
+              WATCH_LIST,
+            ],
+          },
+        });
+      }
+      return Response.json({ jsonrpc: '2.0', id: 1, result: toolResult });
+    };
+
+    const logIn = (apiUrl = API_URL) =>
+      writeOperatorFile(
+        {
+          key: KEY,
+          id: '0b9f6c1e-3a5d-4c7e-9f20-6d1a2b3c4d5e',
+          name: 'laptop',
+          prefix: KEY.slice(0, 12),
+          apiUrl,
+        },
+        root,
+      );
+
+    beforeEach(async () => {
+      root = await mkdtemp(join(tmpdir(), 'sealkeeper-mcp-root-'));
+      vi.stubEnv('SEALKEEPER_ROOT', root);
+      reply = keyedApi;
+    });
+
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true });
+    });
+
+    it('lists the tools the API opens for the key after the open tools, and sends the key with every call', async () => {
+      await logIn();
+      const { err, answers, out } = await run([
+        list(1),
+        call(2, 'testbench_list', {}),
+        call(3, 'find_agents', { q: 'weather' }),
+      ]);
+      expect(err).toBe('');
+      const tools = answers[0]?.result?.tools as { name: string }[];
+      expect(tools.map((t) => t.name)).toEqual([
+        'find_agents',
+        'get_trust',
+        'verify_seal',
+        'testbench_list',
+      ]);
+      expect(tools[3]).toEqual(WATCH_LIST);
+      expect(answers[1]).toEqual({ jsonrpc: '2.0', id: 2, result: toolResult });
+      expect(
+        requests.map((r) => (r.body as { method: string }).method),
+      ).toEqual(['tools/list', 'tools/call', 'tools/call']);
+      expect(requests[1]?.body).toMatchObject({
+        params: { name: 'testbench_list', arguments: {} },
+      });
+      expect(auths).toEqual([
+        `Bearer ${KEY}`,
+        `Bearer ${KEY}`,
+        `Bearer ${KEY}`,
+      ]);
+      expect(out + err).not.toContain(KEY);
+    });
+
+    it('SEALKEEPER_API_KEY stands in for the file', async () => {
+      const envKey = `sk_live_${'e'.repeat(43)}`;
+      vi.stubEnv('SEALKEEPER_API_KEY', envKey);
+      await run([list(1)]);
+      expect(auths).toEqual([`Bearer ${envKey}`]);
+    });
+
+    it('drops a key the API refuses, says so once, and the open tools still answer without it', async () => {
+      await logIn();
+      reply = (body) =>
+        (body as { method: string }).method === 'tools/list'
+          ? Response.json(
+              {
+                error: {
+                  code: 'invalid_key',
+                  message: 'This API key is not valid.',
+                },
+              },
+              { status: 401 },
+            )
+          : keyedApi(body);
+      const { err, answers } = await run([
+        list(1),
+        call(2, 'find_agents', { q: 'weather' }),
+        call(3, 'testbench_list', {}),
+      ]);
+      expect(err).toBe(
+        'the tools your key opens are off, This API key is not valid.\n',
+      );
+      const tools = answers[0]?.result?.tools as { name: string }[];
+      expect(tools.map((t) => t.name)).toEqual([
+        'find_agents',
+        'get_trust',
+        'verify_seal',
+      ]);
+      expect(answers[2]?.error?.message).toBe('Unknown tool');
+      expect(auths).toEqual([`Bearer ${KEY}`, null]);
+    });
+
+    it('never sends the stored key to this machine when SEALKEEPER_API_URL names it, and says so', async () => {
+      await logIn('https://api.sealkeeper.run');
+      vi.stubEnv('SEALKEEPER_API_URL', 'http://localhost:8080');
+      reply = () => Response.json({ jsonrpc: '2.0', id: 1, result: {} });
+      const { err } = await run([list(1), call(2, 'find_agents', { q: 'x' })]);
+      expect(err).toBe(
+        'the tools your key opens are off, the stored operator key belongs to https://api.sealkeeper.run and SEALKEEPER_API_URL names http://localhost:8080, nothing was sent. Set SEALKEEPER_API_KEY to a key of that API, or run npx sealkeeper login against it\n',
+      );
+      expect(requests.map((r) => r.url)).toEqual(['http://localhost:8080/mcp']);
+      expect(auths).toEqual([null]);
+    });
+
+    it('never sends the key to an API other than the one that made it', async () => {
+      await logIn('https://api.other.test');
+      const { err, answers } = await run([list(1)]);
+      expect(err).toContain('the tools your key opens are off');
+      expect(requests).toEqual([]);
+      const tools = answers[0]?.result?.tools as { name: string }[];
+      expect(tools.map((t) => t.name)).toEqual([
+        'find_agents',
+        'get_trust',
+        'verify_seal',
+      ]);
+    });
   });
 });
 

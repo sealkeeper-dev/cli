@@ -17,6 +17,7 @@ import {
 import { skillPath } from './claude-code-skill.js';
 import { COMMAND_SENDS, REQUESTS_SIGNED } from './commands/what-is-shared.js';
 import { agentsMapPath, DEFAULT_API_URL, type Paths, paths } from './config.js';
+import { operatorFilePath } from './operator-key.js';
 import { routinePaths } from './routine.js';
 import { copyPaths } from './routine-copy.js';
 import {
@@ -69,6 +70,7 @@ describe('the What init does inventory', () => {
     expect(text).toContain(`\`${tilde(`${ROOT}/${LOCK_FILE}`)}\``);
     expect(text).toContain(`\`${STAMP_FILE}\``);
     expect(text).toContain('`~/.sealkeeper/key.<time>.bak`');
+    expect(text).toContain(`- \`${tilde(operatorFilePath(ROOT))}\`, `);
     // The routine's files share one line. The first carries the home.
     const r = routinePaths(paths(ROOT));
     const [first, ...rest] = [r.log, r.lock, r.out];
@@ -132,14 +134,14 @@ describe('the What init does inventory', () => {
     );
   });
 
-  it('names the signed changes init and status may send, and both kinds of content', () => {
+  it('names the signed changes init and status may send, and every kind of content', () => {
     const sends = text.slice(text.indexOf('### What each command sends'));
     expect(sends).toMatch(/^- `init` .*move the version .*`unknown`/m);
     expect(sends).toMatch(
       /^- `status` sends the time of the request alone, signed, and only reads\. It asks what the agent runs in .*`unknown`/m,
     );
     expect(sends).toContain(
-      'The answer, the task and a report you file are the only content that leaves your machine',
+      'The answer, the task, a report you file, the tests you push with `testbench tests push` and what your agent answers to `testbench test` are the only content that leaves your machine',
     );
   });
 

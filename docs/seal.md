@@ -141,7 +141,7 @@ From version 8 a service whose `interfaces` are `["mcp"]` alone, an MCP server, 
 | `no_tool_calls` | Always `true` |
 | `protocol_version` | The MCP protocol version the server answered on its last OK read |
 | `checks_total`, `checks_ok` | The reads, and the OK ones among them |
-| `uptime_pct`, `p95_ms` | The share of reads that got an answer, 0 to 100, and the 95th percentile answer time. Each can be `null` |
+| `uptime_pct`, `p95_ms` | The share of reads the server answered to the end, 0 to 100, and the 95th percentile answer time. Each can be `null` |
 | `definitions` | `{ fingerprint, tools, prompts, resources, unchanged_since, changes_30d, last_change }`, what the last OK read listed. `fingerprint` is SHA-256 in base64url over its parts, `unchanged_since` when it last changed, and `last_change` the newest change, `{ class, at, confirmed }`, or `null` |
 | `hidden_text` | `{ found }`, whether the reads found hidden text in the definitions |
 | `lookalike` | Always empty in this version |

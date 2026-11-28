@@ -2,7 +2,8 @@
 import {
   MCP_REQUEST_MAX_BYTES,
   MCP_TOO_LARGE,
-  type McpForwardCall,
+  MCP_TOOLS,
+  type McpMoreTools,
   type McpResponse,
   type McpDeps as McpServer,
   type McpToolAnswer,
@@ -18,8 +19,9 @@ import {
 import type { Command } from 'commander';
 import { apiErrorOf, createApiClient, type RawResponse } from '../api.js';
 import { commandApiUrl } from '../cli-config.js';
-import { stdout } from '../output.js';
-import { McpCallAnswer } from '../responses.js';
+import { type OperatorAuth, readOperatorAuth } from '../operator-key.js';
+import { stderr, stdout } from '../output.js';
+import { McpCallAnswer, McpListAnswer } from '../responses.js';
 import {
   checkSealWith,
   KEYS_OFFLINE_MAX_AGE_MS,
@@ -100,14 +102,16 @@ async function answerLine(
   }
 }
 
-// find_agents and get_trust as the API answers them. The call goes to the
-// API's MCP server with the arguments as the client sent them, which the
-// API checks, and its result comes back as it is. A failure is one line,
-// as a tool error.
+// A tool as the API answers it, find_agents, get_trust or one of the
+// tools the operator key opens. The call goes to the API's MCP server with
+// the arguments as the client sent them, which the API checks, and with
+// the operator key when there is one, and its result comes back as it is.
+// A failure is one line, as a tool error.
 async function forward(
-  call: McpForwardCall,
+  call: { name: string; arguments: Record<string, unknown> },
   apiUrl: string,
   fetchFn: typeof fetch,
+  operatorKey: string | undefined,
 ): Promise<McpToolAnswer> {
   const api = createApiClient({ apiUrl, fetch: fetchFn });
   let res: RawResponse;
@@ -119,6 +123,7 @@ async function forward(
         method: 'tools/call',
         params: { name: call.name, arguments: call.arguments },
       },
+      ...(operatorKey === undefined ? {} : { operatorKey }),
     });
   } catch (error) {
     return { error: (error as Error).message };
@@ -138,6 +143,73 @@ async function forward(
   return {
     error: `the SealKeeper API could not answer the call${error === undefined ? '' : `, ${error.message}`}`,
   };
+}
+
+// The names of the tools this server lists itself.
+const OPEN_TOOLS = new Set(MCP_TOOLS.map((tool) => tool.name));
+
+/*
+ * The tools the operator key opens, as the API lists them for it, each
+ * forwarded with the key, or null when the API lists none. A key the API
+ * refuses with 401 is dropped for the rest of the session, so the open
+ * tools still answer, and so is a list the API could not give. Either is
+ * said once on standard error.
+ */
+async function keyTools(
+  apiUrl: string,
+  fetchFn: typeof fetch,
+  operatorKey: string,
+): Promise<McpMoreTools | null> {
+  const api = createApiClient({ apiUrl, fetch: fetchFn });
+  let res: RawResponse;
+  try {
+    res = await api.request(SEALKEEPER_MCP_PATH, {
+      body: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      operatorKey,
+    });
+  } catch (error) {
+    stderr(`the tools your key opens are off, ${(error as Error).message}`);
+    return null;
+  }
+  const answer = McpListAnswer.safeParse(res.json);
+  if (res.status !== 200 || !answer.success) {
+    stderr(
+      `the tools your key opens are off, ${apiErrorOf(res.status, res.json, res.headers).message}`,
+    );
+    return null;
+  }
+  const tools = answer.data.result.tools.filter(
+    (tool) => !OPEN_TOOLS.has(tool.name),
+  );
+  if (tools.length === 0) return null;
+  return {
+    tools,
+    call: (name, args) =>
+      forward({ name, arguments: args }, apiUrl, fetchFn, operatorKey),
+  };
+}
+
+// The operator key, or null when there is none or it does not read, which
+// is said once on standard error. The open tools never need it.
+async function operatorAuth(): Promise<OperatorAuth | null> {
+  try {
+    return await readOperatorAuth(await configApiUrl());
+  } catch (error) {
+    stderr(`the tools your key opens are off, ${(error as Error).message}`);
+    return null;
+  }
+}
+
+// The key when the API that made it is the one this server asks. Another
+// API's key is never sent, which is said once on standard error.
+function keyFor(apiUrl: string, auth: OperatorAuth | null): string | undefined {
+  if (auth === null) return undefined;
+  const bare = (url: string) => url.replace(/\/+$/, '');
+  if (bare(auth.apiUrl) === bare(apiUrl)) return auth.key;
+  stderr(
+    `the tools your key opens are off, the operator key was made by ${bare(auth.apiUrl)}, not ${bare(apiUrl)}`,
+  );
+  return undefined;
 }
 
 // verify_seal on this machine, as seal verify checks a SEAL. The data is
@@ -181,7 +253,11 @@ async function verifyLocally(
 // line from standard input and writes each answer as one line to standard
 // output, which carries nothing else, and ends when standard input closes.
 // Messages are answered one at a time, in the order they came. Needs no key,
-// no init and no account.
+// no init and no account. With the operator key of login or
+// SEALKEEPER_API_KEY, and when it was made by the API this server asks, it
+// also lists and answers the tools the API opens for that key, and
+// sends the key with every call it forwards. The tools the key opens are
+// read from the API once, at the first message.
 export function register(
   parent: Command,
   deps: Partial<McpDeps> = {},
@@ -190,7 +266,7 @@ export function register(
   return parent
     .command('mcp')
     .description(
-      'Run a local MCP server on stdio with find_agents, get_trust and verify_seal',
+      'Run a local MCP server on stdio with find_agents, get_trust and verify_seal, and the tools your key opens after login',
     )
     .option(
       '--keys <file>',
@@ -210,15 +286,22 @@ export function register(
         offline: options.offline === true,
         apiUrl,
       };
-      const server: McpServer = {
+      let operatorKey = keyFor(apiUrl, await operatorAuth());
+      let more: McpMoreTools | null | undefined;
+      const server = (): McpServer => ({
         serverInfo: SERVER_INFO,
         callTool: (call: { input: VerifySealInput }) =>
           verifyLocally(call.input, source, all),
-        forward: (call) => forward(call, apiUrl, all.fetch),
-      };
+        forward: (call) => forward(call, apiUrl, all.fetch, operatorKey),
+        ...(more ? { more } : {}),
+      });
       for await (const line of mcpLines(all.input, MCP_REQUEST_MAX_BYTES)) {
         if (line !== null && line.trim() === '') continue;
-        const answer = await answerLine(line, server);
+        if (operatorKey !== undefined && more === undefined) {
+          more = await keyTools(apiUrl, all.fetch, operatorKey);
+          if (more === null) operatorKey = undefined;
+        }
+        const answer = await answerLine(line, server());
         if (answer !== null) stdout(JSON.stringify(answer));
       }
     });

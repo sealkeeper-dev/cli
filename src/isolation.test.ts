@@ -22,6 +22,7 @@ const ALLOWED_BARE = new Set([
   'commander',
   'zod',
   '@noble/ed25519',
+  'yaml',
 ]);
 const TEST_ONLY_BARE = new Set([
   'vitest',

@@ -139,6 +139,7 @@ import {
   trackOutput,
   wantsJson,
 } from '../output.js';
+import { waitForApproval } from '../pairing-wait.js';
 import { ensurePromptSecret } from '../prompt-secret.js';
 import { refusal } from '../refusal.js';
 import {
@@ -1208,28 +1209,14 @@ function keyNotes(
   }
 }
 
-// Whether a registration poll that failed with error is tried again after
-// the next wait. Not approved yet, no answer, a 429 rate_limited or a server
-// error. Anything else ends the wait, a 429 with a code of its own, such as
-// registration_cap_reached, included.
-const pollsAgain = (error: ApiError): boolean =>
-  error.code === 'pairing_pending' ||
-  error.code === 'network_error' ||
-  (error.status === 429 && error.code === 'rate_limited') ||
-  error.status >= 500;
-
 /*
  * The sign in and the registration of the key made above. The agent key signs
  * a pairing request, and show prints the page and the code the API answers.
  * Then the same payload, signed again under agent.register with a fresh
- * issuedAt, polls the registration every interval the API sent, longer when a
- * Retry-After asks for it but never past the code's life, until an operator
- * approves the code on that page and the agent registers under them. A poll
- * that pollsAgain refuses ends the wait with its error. Once the waits add up
- * to the code's life, the expiry the API
- * sent less the Date of its answer, or of this machine's clock without one,
- * the wait ends with PAIRING_EXPIRED, which is what the API answers by then
- * too. runtime is sent as unknown when left out. No browser is opened.
+ * issuedAt, polls the registration (waitForApproval) until an operator
+ * approves the code on that page and the agent registers under them, or
+ * the code expires with PAIRING_EXPIRED. runtime is sent as unknown when
+ * left out.
  */
 async function pairAndRegister(
   api: ApiClient,
@@ -1258,17 +1245,12 @@ async function pairAndRegister(
     await signEnvelope(payload(), api.apiUrl, 'agent.pair', p),
   );
   show(pairing);
-  const lifeMs =
-    Date.parse(pairing.expiresAt) - (api.serverDate() ?? Date.now());
-  const intervalMs = pairing.interval * 1000;
-  let waitedMs = 0;
-  let nextMs = intervalMs;
-  while (waitedMs < lifeMs) {
-    await wait(nextMs);
-    waitedMs += nextMs;
-    nextMs = intervalMs;
-    const request: RegisterAgentRequest = payload();
-    try {
+  return waitForApproval(
+    api,
+    pairing,
+    wait,
+    async () => {
+      const request: RegisterAgentRequest = payload();
       const agent = await api.registerAgent(
         await signEnvelope(request, api.apiUrl, 'agent.register', p),
       );
@@ -1280,17 +1262,9 @@ async function pairAndRegister(
         );
       }
       return agent;
-    } catch (error) {
-      if (!(error instanceof ApiError) || !pollsAgain(error)) throw error;
-      if (error.retryAfterSec !== null) {
-        nextMs = Math.min(
-          Math.max(intervalMs, error.retryAfterSec * 1000),
-          lifeMs - waitedMs,
-        );
-      }
-    }
-  }
-  throw new ApiError(0, 'pairing_not_found', PAIRING_EXPIRED);
+    },
+    PAIRING_EXPIRED,
+  );
 }
 
 // What the rest of init reads of the agent, from the registration, with

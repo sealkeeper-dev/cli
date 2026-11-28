@@ -74,15 +74,18 @@ const MORE = [
   'seal',
   'check',
   'mcp',
+  'testbench',
+  'declare',
   'agent',
   'config',
+  'login',
   'logout',
   'what-is-shared',
   'help',
 ];
 const HIDDEN = ['emit', 'sync', 'hook', 'rate'];
 // Removed, with no alias.
-const REMOVED = ['game', 'card', 'model', 'adapter', 'tasks', 'prove'];
+const REMOVED = ['game', 'card', 'model', 'adapter', 'tasks', 'prove', 'watch'];
 
 // The names a group of the root help lists, in order.
 function group(help: string, heading: string): string[] {

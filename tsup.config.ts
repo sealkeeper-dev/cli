@@ -1,5 +1,6 @@
 // Copyright 2026 The SealKeeper Authors. Licensed under the Apache License, Version 2.0.
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Options } from 'tsup';
 
 // The version is read here at build time and injected as __VERSION__, so the
@@ -35,6 +36,18 @@ export const options: Options = {
   banner: { js: '#!/usr/bin/env node' },
   define: {
     __VERSION__: JSON.stringify(pkg.version),
+  },
+  // yaml's build for Node is CommonJS and requires process at load, which
+  // an ES module bundle cannot do. Its other build, plain ES modules with
+  // the same parser and no Node built-ins, is bundled in its place. The path
+  // is read from this file, so a build started at the repo root finds it.
+  esbuildOptions(options) {
+    options.alias = {
+      ...options.alias,
+      yaml: fileURLToPath(
+        new URL('./node_modules/yaml/browser/index.js', import.meta.url),
+      ),
+    };
   },
 };
 

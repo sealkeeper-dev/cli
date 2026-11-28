@@ -8,6 +8,10 @@ import {
   type ConfigDeps,
   register as registerConfig,
 } from './commands/config.js';
+import {
+  type DeclareDeps,
+  register as registerDeclare,
+} from './commands/declare.js';
 import { register as registerDuel } from './commands/duel.js';
 import { register as registerEmit } from './commands/emit.js';
 import {
@@ -15,6 +19,7 @@ import {
   register as registerHook,
 } from './commands/hook.js';
 import { type InitDeps, register as registerInit } from './commands/init.js';
+import { type LoginDeps, register as registerLogin } from './commands/login.js';
 import { register as registerLogout } from './commands/logout.js';
 import { type McpDeps, register as registerMcp } from './commands/mcp.js';
 import { register as registerOutcome } from './commands/outcome.js';
@@ -34,6 +39,7 @@ import {
 } from './commands/status.js';
 import { register as registerSubmit } from './commands/submit.js';
 import { register as registerSync, type SyncDeps } from './commands/sync.js';
+import { register as registerWatch, type WatchDeps } from './commands/watch.js';
 import { register as registerWhatIsShared } from './commands/what-is-shared.js';
 import { JSON_FLAG, JSON_HELP, terminalSafe } from './output.js';
 import { VERSION } from './version.js';
@@ -66,6 +72,9 @@ type ProgramDeps = {
   mcp?: Partial<McpDeps>;
   routine?: RoutineDeps;
   config?: ConfigDeps;
+  login?: LoginDeps;
+  watch?: WatchDeps;
+  declare?: DeclareDeps;
 };
 
 export function createProgram(deps: ProgramDeps = {}): Command {
@@ -104,8 +113,11 @@ export function createProgram(deps: ProgramDeps = {}): Command {
   registerSeal(program, deps.seal);
   registerCheck(program);
   registerMcp(program, deps.mcp);
+  registerWatch(program, deps.watch);
+  registerDeclare(program, deps.declare);
   registerAgent(program, deps.agent, deps.routine);
   registerConfig(program, deps.config);
+  registerLogin(program, deps.login);
   registerLogout(program, deps.routine);
   registerWhatIsShared(program);
   program.helpCommand(true);

@@ -49,11 +49,11 @@ const FIELD_TEXT: Record<CommonField | PayloadField, string> = {
   model: 'the model name',
 };
 
-// A submitted answer is usually model output and may be a file's contents, and
-// a posted task and a filed report with its files are content too, so the
-// sentence names all three.
+// A submitted answer is usually model output and may be a file's contents, a
+// posted task and a filed report with its files are content too, and so is a
+// tests file you push, so the sentence names all four.
 export const NEVER_LEAVES =
-  'Prompts, tool inputs, tool outputs, file contents and model output never leave this machine, except the answers you submit, the tasks your agent creates and the reports you file with their files.';
+  'Prompts, tool inputs, tool outputs, file contents and model output never leave this machine, except the answers you submit, the tasks your agent creates and the reports you file with their files, and the tests you send to test it.';
 
 export const UNSENT_TEXT = `${UNSENT_TYPES.join(', ')} stays in the taxonomy for older CLIs. This one never sends it, not even one an older CLI left in the log.`;
 

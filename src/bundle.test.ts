@@ -123,7 +123,7 @@ function cliSources(code: string, cwd = process.cwd()): Set<string> {
 }
 
 // The three packages that were runtime dependencies up to CLI 0.4.7.
-const BUNDLED = ['@noble/ed25519', 'commander', 'zod'];
+const BUNDLED = ['@noble/ed25519', 'commander', 'yaml', 'zod'];
 
 describe('bundle scanners', () => {
   const q = (m: string) => `"${m}"`;
@@ -277,7 +277,7 @@ describe('cli bundle', () => {
     }
   });
 
-  it('inlines @noble/ed25519, commander and zod into the bin, once each', () => {
+  it('inlines @noble/ed25519, commander, yaml and zod into the bin, once each', () => {
     const inlined = bundledPackages(bundle);
     for (const module of BUNDLED) {
       expect(pkg.devDependencies[module], module).toBeDefined();
@@ -573,6 +573,58 @@ describe('cli bundle', () => {
     } finally {
       server.close();
       await rm(home, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  // The bin bundles its YAML parser, so it reads a tests file with no
+  // node_modules to fall back on. A file that is not YAML is refused by
+  // the parser, and one that is a tests file gets as far as the key.
+  it('the bin reads a tests file with the YAML parser it bundles', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sealkeeper-bin-yaml-'));
+    const push = () =>
+      new Promise<{ code: number | null; err: string }>((done) => {
+        const child = spawn(
+          process.execPath,
+          [
+            join(outDir, 'index.js'),
+            'testbench',
+            'tests',
+            'push',
+            '--suite',
+            's',
+          ],
+          {
+            cwd: dir,
+            env: {
+              ...process.env,
+              SEALKEEPER_ROOT: join(dir, 'root'),
+              SEALKEEPER_HOME: join(dir, 'root'),
+              SEALKEEPER_API_KEY: '',
+              SEALKEEPER_API_URL: '',
+            },
+          },
+        );
+        let err = '';
+        child.stderr.on('data', (chunk) => {
+          err += String(chunk);
+        });
+        child.on('close', (code) => done({ code, err }));
+      });
+    try {
+      const file = join(dir, 'sealkeeper.tests.yaml');
+      await writeFile(file, 'tests: [unclosed\n');
+      const bad = await push();
+      expect(bad.code).toBe(2);
+      expect(bad.err).toContain('is not valid YAML');
+      await writeFile(
+        file,
+        'tests:\n  - name: t\n    tool: search\n    matcher:\n      kind: contains\n      value: x\n',
+      );
+      const good = await push();
+      expect(good.code).toBe(2);
+      expect(good.err).toContain('not logged in');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   }, 15_000);
 

@@ -2,6 +2,7 @@
 import { rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { Command } from 'commander';
+import { createApiClient } from '../api.js';
 import { type Paths, paths, readConfig } from '../config.js';
 import { exists } from '../files.js';
 import {
@@ -9,6 +10,14 @@ import {
   deleteKey as removeKey,
 } from '../identity.js';
 import { cli } from '../invocation.js';
+import {
+  KEY_REVOKE_PATH,
+  KEYS_PAGE_URL,
+  type OperatorFile,
+  operatorFilePath,
+  readOperatorFile,
+  removeOperatorFile,
+} from '../operator-key.js';
 import { stdout, wantsJson } from '../output.js';
 import { SchedulerError } from '../routine-scheduler.js';
 import { releaseFolders, unboundLines } from './agent.js';
@@ -25,6 +34,12 @@ import {
 // limits and allowlist stay. The key, the log, the cursor and the fingerprint
 // files stay too, so a later init brings the same identity back and sync goes
 // on where it was.
+//
+// logout also revokes the operator key login made, sending it once to
+// the API that made it to revoke itself, and removes operator.json. When
+// that request gets no answer or is refused, the file is removed all the
+// same and the last line says the key may still work and where to check.
+// SEALKEEPER_API_KEY is never revoked or read.
 //
 // --delete-key with --yes also deletes the key, every copy of it
 // (key.<time>.bak and key.<id>.tmp), the log, the cursor and the fingerprint
@@ -47,7 +62,9 @@ export function register(
 ): Command {
   return parent
     .command('logout')
-    .description('Remove the local session for this agent, keeping the key')
+    .description(
+      'Remove the local session for this agent, keeping the key, and the operator key of login',
+    )
     .option(
       '--delete-key',
       'also delete the private key, the identity is gone for good',
@@ -71,6 +88,7 @@ export function register(
         if (deleteKey && keyLeft) {
           const { removed, keyCopies, hadKey } = await removeSession(p, true);
           const folders = await releaseFolders(p);
+          const droppedKey = await dropOperatorKey(deps.fetch);
           if (json) {
             stdout(
               JSON.stringify({
@@ -79,6 +97,7 @@ export function register(
                 keyDeleted: true,
                 keyCopies,
                 folders,
+                ...keyField(droppedKey),
               }),
             );
           } else {
@@ -91,14 +110,24 @@ export function register(
               stdout(line);
             }
             for (const line of unboundLines(folders)) stdout(line);
+            for (const line of operatorKeyLines(droppedKey)) stdout(line);
           }
           return;
         }
-        stdout(
-          json
-            ? JSON.stringify({ loggedOut: false, removed: [] })
-            : NOT_INITIALISED_LOGOUT,
-        );
+        const droppedKey = await dropOperatorKey(deps.fetch);
+        if (json) {
+          stdout(
+            JSON.stringify({
+              loggedOut: false,
+              removed: [],
+              ...keyField(droppedKey),
+            }),
+          );
+        } else if (droppedKey === null) {
+          stdout(NOT_INITIALISED_LOGOUT);
+        } else {
+          for (const line of operatorKeyLines(droppedKey)) stdout(line);
+        }
         return;
       }
 
@@ -135,6 +164,7 @@ export function register(
       }
       const { removed, keyCopies, hadKey } = await removeSession(p, deleteKey);
       const folders = deleteKey ? await releaseFolders(p) : [];
+      const droppedKey = await dropOperatorKey(deps.fetch);
 
       if (json) {
         stdout(
@@ -145,6 +175,7 @@ export function register(
             ...(deleteKey ? { keyCopies } : {}),
             routineJob,
             folders,
+            ...keyField(droppedKey),
           }),
         );
         return;
@@ -163,7 +194,73 @@ export function register(
           `kept the key at ${p.key} and the log at ${p.log}, run ${cli('init')} to sign in again`,
         );
       }
+      for (const line of operatorKeyLines(droppedKey)) stdout(line);
     });
+}
+
+// The operator key logout removed from this machine, its prefix and name
+// when the file still read, and whether SealKeeper revoked it, or null
+// when there was no file.
+type DroppedKey = {
+  prefix: string | null;
+  name: string | null;
+  revoked: boolean;
+} | null;
+
+// How long logout waits for the revoke before it goes on without it.
+const REVOKE_TIMEOUT_MS = 10_000;
+
+// The stored key revokes itself, sent to the API that made it alone. True
+// when SealKeeper answered that it is revoked. No answer, a refusal or a
+// key already revoked is false, and logout goes on.
+async function revokeHeld(
+  held: OperatorFile,
+  fetchFn: typeof fetch,
+): Promise<boolean> {
+  try {
+    const api = createApiClient({
+      apiUrl: held.apiUrl,
+      fetch: fetchFn,
+      timeoutMs: REVOKE_TIMEOUT_MS,
+    });
+    const res = await api.request(KEY_REVOKE_PATH, {
+      method: 'POST',
+      operatorKey: held.key,
+    });
+    return res.status === 204;
+  } catch {
+    return false;
+  }
+}
+
+// Revokes the key of operator.json when the file reads, then removes the
+// file whether or not the revoke went through. A file that does not read
+// is removed too. SEALKEEPER_API_KEY is never read here.
+async function dropOperatorKey(fetchFn: typeof fetch): Promise<DroppedKey> {
+  const file = operatorFilePath();
+  if (!(await exists(file))) return null;
+  const held = await readOperatorFile(file).catch(() => null);
+  const revoked = held === null ? false : await revokeHeld(held, fetchFn);
+  await removeOperatorFile(file);
+  return { prefix: held?.prefix ?? null, name: held?.name ?? null, revoked };
+}
+
+// operatorKey in the --json answer, only when there was one.
+const keyField = (dropped: DroppedKey) =>
+  dropped === null ? {} : { operatorKey: dropped };
+
+// What logout says about the operator key, nothing when there was none.
+function operatorKeyLines(dropped: DroppedKey): string[] {
+  if (dropped === null) return [];
+  const which =
+    dropped.prefix === null
+      ? 'the operator key'
+      : `the operator key ${dropped.prefix} named ${dropped.name}`;
+  return [
+    dropped.revoked
+      ? `revoked ${which} and removed it from this machine`
+      : `removed ${which} from this machine, but SealKeeper did not confirm it is revoked, so it may still work. Check it and revoke it at ${KEYS_PAGE_URL}`,
+  ];
 }
 
 // What --delete-key without --yes says, three lines, and nothing is

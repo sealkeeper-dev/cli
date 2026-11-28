@@ -7,6 +7,7 @@ import {
   Ed25519PublicKey,
   Jws,
   Level,
+  OperatorKey,
   OperatorSlug,
   PairingResponse,
   SEAL_FAILED_CHECKS,
@@ -1099,3 +1100,139 @@ export const McpCallAnswer = z.object({
   error: z.object({ message: z.string() }).optional(),
 });
 export type McpCallAnswer = z.infer<typeof McpCallAnswer>;
+
+// POST /mcp, the answer to tools/list, each tool as the API lists it. A
+// tool is kept whole, so a client sees what the API sent.
+export const McpListAnswer = z.object({
+  result: z.object({
+    tools: z.array(z.looseObject({ name: z.string().min(1) })),
+  }),
+});
+export type McpListAnswer = z.infer<typeof McpListAnswer>;
+
+// POST /v1/pairings/login/key, the one answer that carries the operator
+// key. id, name and prefix name it on the account page.
+export const OperatorKeyAnswer = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  prefix: z.string().min(1),
+  key: OperatorKey,
+});
+export type OperatorKeyAnswer = z.infer<typeof OperatorKeyAnswer>;
+
+// One item on Testbench, its target id, its listing, its state and
+// its newest check. state is read as text, so a state this CLI does not
+// know is printed as it came.
+const WatchCheckAnswer = z.object({
+  kind: z.string(),
+  startedAt: Timestamp,
+  outcome: z.string(),
+  verdict: z.string().nullable().optional(),
+});
+export const WatchTargetAnswer = z.object({
+  id: z.int().min(1),
+  ecAgentId: z.string(),
+  suite: z.string().nullable().optional(),
+  state: z.string(),
+  pausedAt: Timestamp.nullable().optional(),
+  lastCheck: WatchCheckAnswer.nullable().optional(),
+});
+export type WatchTargetAnswer = z.infer<typeof WatchTargetAnswer>;
+
+// GET /v1/me/testbench/targets.
+export const WatchTargetsAnswer = z.object({
+  items: z.array(WatchTargetAnswer),
+});
+export type WatchTargetsAnswer = z.infer<typeof WatchTargetsAnswer>;
+
+// POST /v1/me/testbench/suites/:name/push, how many tests the push made,
+// replaced and removed.
+export const WatchPushAnswer = z.object({
+  suite: z.string(),
+  made: Count,
+  replaced: Count,
+  removed: Count,
+});
+export type WatchPushAnswer = z.infer<typeof WatchPushAnswer>;
+
+// POST /v1/me/testbench/targets/:id/markers and /suites/:name/markers, the
+// marker made. kind is read as text, so a kind this CLI does not know is
+// printed as it came.
+export const WatchMarkerAnswer = z.object({
+  id: z.string().min(1),
+  kind: z.string(),
+  at: Timestamp,
+  label: z.string().nullable().optional(),
+});
+export type WatchMarkerAnswer = z.infer<typeof WatchMarkerAnswer>;
+
+// POST /v1/testbench/runs, the run and its tests, each with what it calls
+// and its input. A test whose input kind this CLI does not know is not
+// run.
+export const WatchRunStartedAnswer = z.object({
+  runId: z.string().min(1),
+  tests: z.array(
+    z.object({
+      id: z.int().min(1),
+      name: z.string(),
+      skillId: z.string().nullable().optional(),
+      input: z
+        .object({ kind: z.string(), value: z.string() })
+        .nullable()
+        .optional(),
+    }),
+  ),
+});
+export type WatchRunStartedAnswer = z.infer<typeof WatchRunStartedAnswer>;
+
+// POST /v1/testbench/runs/:id/answers, each answer's verdict and the run
+// after them. verdict and status are read as text, so one this CLI does
+// not know is printed as it came.
+export const WatchRunAnswersAnswer = z.object({
+  verdicts: z.array(
+    z.object({
+      testId: z.int().min(1),
+      verdict: z.string(),
+      detail: z.string().nullable().optional(),
+    }),
+  ),
+  run: z.object({
+    id: z.string(),
+    status: z.string(),
+    tests: Count,
+    passed: Count,
+    failed: Count,
+    skipped: Count.optional(),
+  }),
+});
+export type WatchRunAnswersAnswer = z.infer<typeof WatchRunAnswersAnswer>;
+
+// GET /v1/me/notifications with category watch, newest first.
+export const WatchAlertsAnswer = z.object({
+  items: z.array(
+    z.object({
+      id: z.int().min(1),
+      kind: z.string(),
+      level: z.string(),
+      subject: z.object({
+        kind: z.string(),
+        id: z.string(),
+        name: z.string().nullable().optional(),
+        handle: z.string().optional(),
+      }),
+      readAt: Timestamp.nullable().optional(),
+      resolvedAt: Timestamp.nullable().optional(),
+      createdAt: Timestamp,
+    }),
+  ),
+  nextCursor: z.string().nullable().optional(),
+});
+export type WatchAlertsAnswer = z.infer<typeof WatchAlertsAnswer>;
+
+// POST /v1/me/listed/:domain/:name/changes/declare, how many recorded
+// changes the declaration confirmed and when it ends.
+export const DeclareAnswer = z.object({
+  confirmed: Count,
+  openUntil: Timestamp,
+});
+export type DeclareAnswer = z.infer<typeof DeclareAnswer>;

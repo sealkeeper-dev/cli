@@ -2,6 +2,7 @@
 import {
   CLI_VERSION_HEADER,
   ListTasksQuery,
+  SEALKEEPER_MCP_PATH,
   WELL_KNOWN_PATH,
 } from '@sealkeeper/schema';
 import type { z } from 'zod';
@@ -162,7 +163,23 @@ export type RequestOptions = {
   method?: string;
   // Overrides the client's timeout for this request.
   timeoutMs?: number;
+  // Sent as a Bearer Authorization header, on a path takesOperatorKey
+  // accepts and no other.
+  operatorKey?: string;
 };
+
+// The routes an operator key goes to, the owner routes under /v1/me and
+// /v1/testbench and the MCP server, and no other. A path with a dot segment,
+// which the URL would resolve to another route, never takes one.
+const OWNER_PATH = /^\/v1\/(?:me|testbench)(?:[/?]|$)/;
+const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i;
+export function takesOperatorKey(path: string): boolean {
+  const pathname = path.split('?')[0] ?? '';
+  if (pathname.split('/').some((segment) => DOT_SEGMENT.test(segment))) {
+    return false;
+  }
+  return OWNER_PATH.test(path) || pathname === SEALKEEPER_MCP_PATH;
+}
 
 export type ApiClient = {
   apiUrl: string;
@@ -297,7 +314,7 @@ export function createApiClient(options: {
 
   async function request(
     path: string,
-    { body, method, timeoutMs: timeout }: RequestOptions = {},
+    { body, method, timeoutMs: timeout, operatorKey }: RequestOptions = {},
   ): Promise<RawResponse> {
     if (!isSecureApiUrl(apiUrl)) {
       throw new ApiError(
@@ -306,17 +323,29 @@ export function createApiClient(options: {
         `refusing the SealKeeper API at ${apiUrl}, ${INSECURE_API_URL}`,
       );
     }
+    if (operatorKey !== undefined && !takesOperatorKey(path)) {
+      throw new ApiError(
+        0,
+        'key_refused',
+        'refusing to send the operator key on a route that is not an owner route',
+      );
+    }
+    const auth: Record<string, string> =
+      operatorKey === undefined
+        ? {}
+        : { Authorization: `Bearer ${operatorKey}` };
     let res: Response;
     try {
       res = await fetchFn(`${apiUrl}${path}`, {
         method: method ?? (body === undefined ? 'GET' : 'POST'),
         headers:
           body === undefined
-            ? { Accept: 'application/json', ...versionHeader }
+            ? { Accept: 'application/json', ...versionHeader, ...auth }
             : {
                 Accept: 'application/json',
                 'Content-Type': 'application/json',
                 ...versionHeader,
+                ...auth,
               },
         body: body === undefined ? undefined : JSON.stringify(body),
         // A redirect would re-send a signed body to wherever the server
