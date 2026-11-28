@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.6.5, 28 November 2026
+## 0.6.6, 28 November 2026
+
+0.6.5 was tagged and never published to npm. 0.6.6 holds the same changes.
 
 ### Changes
 

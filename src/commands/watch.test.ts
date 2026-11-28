@@ -397,7 +397,8 @@ describe('sealkeeper testbench', () => {
           {
             error: {
               code: 'cannot_call',
-              message: 'Testbench cannot call this item. Its card names no endpoint to call',
+              message:
+                'Testbench cannot call this item. Its card names no endpoint to call',
             },
           },
           { status: 409 },
