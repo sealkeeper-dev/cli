@@ -27,6 +27,7 @@ import {
   sealStateWithheld,
   sealWithheldOf,
   TaskResponse,
+  WatchTargetsAnswer,
   WellKnown,
   withheldText,
 } from './responses.js';
@@ -923,5 +924,44 @@ describe('sealStateWithheld', () => {
     expect(sealStateWithheld({ state: 'checking', reason: 'listing' })).toEqual(
       { kind: 'checking' },
     );
+  });
+});
+
+describe('WatchTargetsAnswer', () => {
+  it('reads a target whose answer carries fields this CLI does not know, and keeps its id', () => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    const answer = WatchTargetsAnswer.parse({
+      items: [
+        {
+          id: 7,
+          ecAgentId: id,
+          private: {
+            id,
+            url: 'https://staging.example.com/mcp',
+            kind: 'mcp',
+          },
+          suite: null,
+          state: 'unknown',
+          stateSince: null,
+          failsInRow: 0,
+          taskEverySeconds: null,
+          pausedAt: null,
+          endReason: null,
+          createdAt: AT,
+          lastCheck: null,
+          today: [],
+        },
+      ],
+    });
+    expect(answer.items).toEqual([
+      {
+        id: 7,
+        ecAgentId: id,
+        suite: null,
+        state: 'unknown',
+        pausedAt: null,
+        lastCheck: null,
+      },
+    ]);
   });
 });

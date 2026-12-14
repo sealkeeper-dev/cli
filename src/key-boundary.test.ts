@@ -56,16 +56,23 @@ describe('the key boundary', () => {
       'operator-key.ts',
       'tests-file.ts',
       'a2a-client.ts',
+      'service-client.ts',
     ]) {
       const code = readFileSync(join(srcDir, file), 'utf8');
       expect(code, file).not.toMatch(/from '\.\.?\/identity\.js'/);
     }
   });
 
-  it('the A2A client of testbench test loads no key and builds no Authorization header', () => {
-    const code = readFileSync(join(srcDir, 'a2a-client.ts'), 'utf8');
-    expect(code).not.toMatch(/from '\.\/(?:identity|operator-key|api)\.js'/);
-    expect(code).not.toMatch(/Authorization|operatorKey|Bearer/);
+  it('the A2A, MCP and path clients of testbench test load no key and build no Authorization or payment header', () => {
+    for (const file of ['a2a-client.ts', 'service-client.ts']) {
+      const code = readFileSync(join(srcDir, file), 'utf8');
+      expect(code, file).not.toMatch(
+        /from '\.\/(?:identity|operator-key|api)\.js'/,
+      );
+      expect(code, file).not.toMatch(
+        /Authorization|operatorKey|Bearer|X-PAYMENT|PAYMENT-SIGNATURE/i,
+      );
+    }
   });
 
   describe('an agent command with an operator key at hand', () => {

@@ -491,6 +491,7 @@ const API_MESSAGES: Record<string, (message: string) => string> = {
   not_found: () =>
     'no listed agent of yours has this handle, claim it on its SealKeeper page first',
   agent_listed: (m) => m,
+  service_listed: (m) => m,
   network_error: (m) => m,
   bad_response: (m) => m,
 };

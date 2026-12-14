@@ -39,8 +39,10 @@ function agent(replies: ((call: Call) => Response)[]) {
   };
 }
 
-const rpc = (result: unknown) => (call: Call) =>
-  Response.json({ jsonrpc: '2.0', id: call.body.id, result });
+const rpc =
+  (result: unknown, status = 200) =>
+  (call: Call) =>
+    Response.json({ jsonrpc: '2.0', id: call.body.id, result }, { status });
 const message = (text: string) => ({
   kind: 'message',
   role: 'agent',
@@ -62,7 +64,7 @@ describe('askAgent', () => {
       { kind: 'text', value: 'Ping' },
       a.deps,
     );
-    expect(reply).toEqual({ answer: 'Pong', latencyMs: 0 });
+    expect(reply).toEqual({ answer: 'Pong', latencyMs: 0, status: 200 });
     expect(a.calls).toHaveLength(1);
     const [call] = a.calls;
     expect(call?.url).toBe(AGENT);
@@ -90,20 +92,22 @@ describe('askAgent', () => {
     expect([...call.headers.keys()].sort()).toEqual(['accept', 'content-type']);
   });
 
-  it('polls a running task until it completes and reads its artifacts and data', async () => {
+  it('polls a running task until it completes and reads its artifacts and data, with the status of the answer that held them', async () => {
     const a = agent([
-      rpc(task('submitted')),
+      rpc(task('submitted'), 202),
       rpc(task('working')),
       rpc(
         task('completed', {
           artifacts: [{ parts: [{ kind: 'data', data: { ok: true } }] }],
         }),
+        203,
       ),
     ]);
     const reply = await askAgent(AGENT, { kind: 'text', value: 'go' }, a.deps);
     expect(reply).toEqual({
       answer: '{"ok":true}',
       latencyMs: 2 * AGENT_POLL_EVERY_MS,
+      status: 203,
     });
     expect(a.calls.map((c) => c.body.method)).toEqual([
       'message/send',
@@ -149,7 +153,7 @@ describe('askAgent', () => {
     const same = agent([moved('/v2/a2a'), rpc(message('here'))]);
     expect(
       await askAgent(AGENT, { kind: 'text', value: 'x' }, same.deps),
-    ).toMatchObject({ answer: 'here' });
+    ).toEqual({ answer: 'here', latencyMs: 0, status: 200 });
     expect(same.calls.map((c) => c.url)).toEqual([
       AGENT,
       'https://agent.test/v2/a2a',

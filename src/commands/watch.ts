@@ -1,9 +1,11 @@
 // Copyright 2026 The SealKeeper Authors. Licensed under the Apache License, Version 2.0.
 import { resolve } from 'node:path';
 import {
+  jsonObjectOf,
   WATCH_RUN_ANSWER_MAX_BYTES,
   WATCH_RUN_ANSWERS_BODY_MAX_BYTES,
   WATCH_RUN_ANSWERS_MAX,
+  WATCH_RUN_NOW_PREFER,
   WatchName,
   type WatchRunAnswer,
   WatchRunLabel,
@@ -27,10 +29,17 @@ import {
   WatchMarkerAnswer,
   WatchPushAnswer,
   WatchRunAnswersAnswer,
+  WatchRunNowAnswer,
   WatchRunStartedAnswer,
   type WatchTargetAnswer,
   WatchTargetsAnswer,
 } from '../responses.js';
+import {
+  callPath,
+  callTool,
+  pathUrl,
+  type ServiceReply,
+} from '../service-client.js';
 import { readTestsFile, TESTS_FILE } from '../tests-file.js';
 import { configApiUrl } from './check.js';
 
@@ -88,6 +97,7 @@ export async function ownerCall<S extends z.ZodType>(
     body?: unknown;
     ok: number[];
     keep?: readonly string[];
+    prefer?: string;
   },
 ): Promise<{ status: number; json: unknown; data: z.output<S> }> {
   const { api, key } = await ownerApi(cmd, deps);
@@ -95,6 +105,7 @@ export async function ownerCall<S extends z.ZodType>(
     const res = await api.request(path, {
       ...(options.method === undefined ? {} : { method: options.method }),
       ...(options.body === undefined ? {} : { body: options.body }),
+      ...(options.prefer === undefined ? {} : { prefer: options.prefer }),
       operatorKey: key,
     });
     if (!options.ok.includes(res.status)) {
@@ -193,7 +204,24 @@ export function answerPacker(): {
   };
 }
 
-// The agent URL of testbench test, http or https with a host.
+// The kinds of URL testbench test calls, each with the tests it runs. An
+// A2A endpoint runs skill tests, an MCP server tool tests and an x402
+// service path tests.
+const URL_KINDS = ['a2a', 'mcp', 'x402'] as const;
+type UrlKind = (typeof URL_KINDS)[number];
+
+// The kind of URL a test of a run calls, by what it names, or null for
+// one that names none.
+function urlKindOf(
+  test: WatchRunStartedAnswer['tests'][number],
+): UrlKind | null {
+  if (test.skillId != null) return 'a2a';
+  if (test.tool != null) return 'mcp';
+  if (test.endpoint != null) return 'x402';
+  return null;
+}
+
+// The URL of testbench test, http or https with a host.
 function agentUrlOf(raw: string): URL | null {
   try {
     const url = new URL(raw);
@@ -206,6 +234,41 @@ function agentUrlOf(raw: string): URL | null {
   } catch {
     return null;
   }
+}
+
+/*
+ * The call of one test to url, by the kind of URL it calls, and what came
+ * back, or null for a test with nothing it can send. A skill test sends
+ * its input to the A2A endpoint, a tool test calls its tool on the MCP
+ * server with its JSON object as the arguments, {} with none, and a path
+ * test calls its method and path on the URL's origin with its JSON body.
+ */
+async function callOf(
+  test: WatchRunStartedAnswer['tests'][number],
+  url: URL,
+  deps: WatchDeps,
+): Promise<ServiceReply | null> {
+  const input = test.input ?? null;
+  if (test.skillId != null) {
+    if (input === null || (input.kind !== 'text' && input.kind !== 'json')) {
+      return null;
+    }
+    return askAgent(url.href, { kind: input.kind, value: input.value }, deps);
+  }
+  if (test.tool != null) {
+    const args = input === null ? {} : jsonObjectOf(input.value);
+    return args === undefined
+      ? null
+      : callTool(url.href, test.tool, args, deps);
+  }
+  if (test.endpoint != null) {
+    const { method, path } = test.endpoint;
+    const target = pathUrl(url, path);
+    return target === null || (method !== 'GET' && method !== 'POST')
+      ? null
+      : callPath(target, method, input?.value, deps);
+  }
+  return null;
 }
 
 // SealKeeper Testbench, for the items an operator has on it. Every command
@@ -244,7 +307,10 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
     .description(
       'Put one of your claimed listings on Testbench, by its listing id',
     )
-    .option('--every <seconds>', 'how often its task check runs, in seconds')
+    .option(
+      '--every <seconds>',
+      'how often its task check runs, 3600, 10800, 21600, 43200 or 86400 seconds for every 1, 3, 6, 12 or 24 hours',
+    )
     .action(async function (
       this: Command,
       listingId: string,
@@ -301,17 +367,27 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
 
   watch
     .command('run <target-id>')
-    .description(
-      'Run every check of an item on Testbench now, by its target id',
-    )
+    .description('Queue every check of an item on Testbench, by its target id')
     .action(async function (this: Command, raw: string): Promise<void> {
       const id = targetIdOf(this, raw);
-      await ownerCall(this, deps, targetPath(id, '/run'), z.unknown(), {
-        body: {},
-        ok: [204],
-      });
-      if (wantsJson(this)) stdout(JSON.stringify({ id, ran: true }));
-      else stdout(`target ${id} runs its checks now`);
+      // The API's line of when the results land, or a 204 with none.
+      const { status, json } = await ownerCall(
+        this,
+        deps,
+        targetPath(id, '/run'),
+        z.unknown(),
+        { body: {}, ok: [200, 204], prefer: WATCH_RUN_NOW_PREFER },
+      );
+      const answer = WatchRunNowAnswer.safeParse(json);
+      const text =
+        status === 200 && answer.success ? answer.data.text : undefined;
+      if (wantsJson(this)) {
+        stdout(
+          JSON.stringify(
+            text === undefined ? { id, ran: true } : { id, ran: true, text },
+          ),
+        );
+      } else stdout(text ?? `Target ${id} has its checks queued.`);
     });
 
   watch
@@ -414,20 +490,32 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
         stdout(
           `suite ${data.suite}: ${data.made} made, ${data.replaced} replaced, ${data.removed} removed`,
         );
+        if (data.waiting) {
+          stdout(
+            `${data.waiting} ${data.waiting === 1 ? 'test waits' : 'tests wait'} for your approval on the web before ${data.waiting === 1 ? 'it runs' : 'they run'}`,
+          );
+        }
       }
     });
 
   watch
     .command('test')
     .description(
-      'Run a suite of private tests against your agent from this machine, exit 1 when one fails',
+      'Run a suite of private tests against your agent or service from this machine, exit 1 when one fails',
     )
     .requiredOption('--suite <name>', 'the suite to run')
-    .requiredOption('--url <url>', "your agent's A2A endpoint")
+    .requiredOption(
+      '--url <url>',
+      "your agent's A2A endpoint, your MCP server's address or your x402 service's address",
+    )
+    .option(
+      '--kind <kind>',
+      `the kind of --url, one of ${URL_KINDS.join(', ')}, when the suite holds tests of more than one kind`,
+    )
     .option('--label <text>', 'a name for the run, such as a commit')
     .action(async function (
       this: Command,
-      options: { suite: string; url: string; label?: string },
+      options: { suite: string; url: string; kind?: string; label?: string },
     ): Promise<void> {
       if (!WatchName.safeParse(options.suite).success) {
         this.error(
@@ -437,9 +525,19 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
       }
       const url = agentUrlOf(options.url);
       if (url === null) {
-        this.error('--url takes an http or https address of your agent', {
-          exitCode: EXIT_ERROR,
-        });
+        this.error(
+          '--url takes an http or https address of your agent or service',
+          { exitCode: EXIT_ERROR },
+        );
+      }
+      if (
+        options.kind !== undefined &&
+        !(URL_KINDS as readonly string[]).includes(options.kind)
+      ) {
+        this.error(
+          `--kind takes one of ${URL_KINDS.join(', ')}, not ${options.kind}`,
+          { exitCode: EXIT_ERROR },
+        );
       }
       if (
         options.label !== undefined &&
@@ -466,6 +564,13 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
       );
       const { runId, tests } = started.data;
       const names = new Map(tests.map((t) => [t.id, t.name]));
+      // The kind of the URL, the one named with --kind, else the one kind
+      // every test of the run calls. With tests of more than one kind and
+      // none named, no test is sent anywhere.
+      const kinds = new Set(tests.map(urlKindOf).filter((k) => k !== null));
+      const kind =
+        (options.kind as UrlKind | undefined) ??
+        (kinds.size === 1 ? ([...kinds][0] as UrlKind) : null);
       if (!json) stdout(`run ${runId}, ${tests.length} tests`);
 
       const results: {
@@ -513,33 +618,21 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
         }
       };
 
-      // Each skill test's input goes to the agent, one test at a time, and
-      // each call of answers is sent as soon as it is full. A tool or
-      // endpoint test is reported as not run.
+      // Each test of the URL's kind goes to the URL, one test at a time,
+      // and each call of answers is sent as soon as it is full. A test of
+      // another kind, or one with nothing it can send, is reported as not
+      // run.
       const packer = answerPacker();
       for (const test of tests) {
         if (closed) break;
-        const kind = test.input?.kind;
-        let answer: WatchRunAnswer;
-        if (
-          test.skillId == null ||
-          test.input == null ||
-          (kind !== 'text' && kind !== 'json')
-        ) {
-          answer = {
-            testId: test.id,
-            answer: '',
-            latencyMs: 0,
-            error: 'not_run',
-          };
-        } else {
-          const reply = await askAgent(
-            url.href,
-            { kind, value: test.input.value },
-            deps,
-          );
-          answer =
-            'error' in reply
+        const reply =
+          kind !== null && urlKindOf(test) === kind
+            ? await callOf(test, url, deps)
+            : null;
+        const answer: WatchRunAnswer =
+          reply === null
+            ? { testId: test.id, answer: '', latencyMs: 0, error: 'not_run' }
+            : 'error' in reply
               ? {
                   testId: test.id,
                   answer: '',
@@ -550,8 +643,9 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
                   testId: test.id,
                   answer: cutUtf8(reply.answer, WATCH_RUN_ANSWER_MAX_BYTES),
                   latencyMs: reply.latencyMs,
+                  status: reply.status,
+                  ...(reply.isError ? { isError: true as const } : {}),
                 };
-        }
         const full = packer.add(answer);
         if (full !== null) await send(full);
       }
@@ -576,7 +670,11 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
         process.exitCode = EXIT_ERROR;
       } else if (last.passed + last.failed === 0) {
         if (!json) {
-          stderr('no test in the suite could be run from the CLI');
+          stderr(
+            kind === null && kinds.size > 1
+              ? `the suite holds tests for more than one kind of URL, name the kind of --url with --kind ${URL_KINDS.join(', ')}`
+              : 'no test in the suite could be run from the CLI against this URL',
+          );
         }
         process.exitCode = EXIT_ERROR;
       } else if (last.failed > 0) {

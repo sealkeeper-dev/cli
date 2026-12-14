@@ -1146,12 +1146,14 @@ export const WatchTargetsAnswer = z.object({
 export type WatchTargetsAnswer = z.infer<typeof WatchTargetsAnswer>;
 
 // POST /v1/me/testbench/suites/:name/push, how many tests the push made,
-// replaced and removed.
+// replaced and removed, and how many wait for the owner's approval on the
+// web, absent from a server that does not say.
 export const WatchPushAnswer = z.object({
   suite: z.string(),
   made: Count,
   replaced: Count,
   removed: Count,
+  waiting: Count.optional(),
 });
 export type WatchPushAnswer = z.infer<typeof WatchPushAnswer>;
 
@@ -1166,6 +1168,11 @@ export const WatchMarkerAnswer = z.object({
 });
 export type WatchMarkerAnswer = z.infer<typeof WatchMarkerAnswer>;
 
+// POST /v1/me/testbench/targets/:id/run asked with Prefer, the line of
+// when the results of the checks it queued land.
+export const WatchRunNowAnswer = z.object({ text: z.string().optional() });
+export type WatchRunNowAnswer = z.infer<typeof WatchRunNowAnswer>;
+
 // POST /v1/testbench/runs, the run and its tests, each with what it calls
 // and its input. A test whose input kind this CLI does not know is not
 // run.
@@ -1176,6 +1183,11 @@ export const WatchRunStartedAnswer = z.object({
       id: z.int().min(1),
       name: z.string(),
       skillId: z.string().nullable().optional(),
+      tool: z.string().nullable().optional(),
+      endpoint: z
+        .object({ method: z.string(), path: z.string() })
+        .nullable()
+        .optional(),
       input: z
         .object({ kind: z.string(), value: z.string() })
         .nullable()

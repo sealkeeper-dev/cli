@@ -166,6 +166,9 @@ export type RequestOptions = {
   // Sent as a Bearer Authorization header, on a path takesOperatorKey
   // accepts and no other.
   operatorKey?: string;
+  // Sent as the Prefer header, which asks a write that answers 204 for a
+  // body instead.
+  prefer?: string;
 };
 
 // The routes an operator key goes to, the owner routes under /v1/me and
@@ -314,7 +317,13 @@ export function createApiClient(options: {
 
   async function request(
     path: string,
-    { body, method, timeoutMs: timeout, operatorKey }: RequestOptions = {},
+    {
+      body,
+      method,
+      timeoutMs: timeout,
+      operatorKey,
+      prefer,
+    }: RequestOptions = {},
   ): Promise<RawResponse> {
     if (!isSecureApiUrl(apiUrl)) {
       throw new ApiError(
@@ -334,17 +343,25 @@ export function createApiClient(options: {
       operatorKey === undefined
         ? {}
         : { Authorization: `Bearer ${operatorKey}` };
+    const preferHeader: Record<string, string> =
+      prefer === undefined ? {} : { Prefer: prefer };
     let res: Response;
     try {
       res = await fetchFn(`${apiUrl}${path}`, {
         method: method ?? (body === undefined ? 'GET' : 'POST'),
         headers:
           body === undefined
-            ? { Accept: 'application/json', ...versionHeader, ...auth }
+            ? {
+                Accept: 'application/json',
+                ...versionHeader,
+                ...preferHeader,
+                ...auth,
+              }
             : {
                 Accept: 'application/json',
                 'Content-Type': 'application/json',
                 ...versionHeader,
+                ...preferHeader,
                 ...auth,
               },
         body: body === undefined ? undefined : JSON.stringify(body),

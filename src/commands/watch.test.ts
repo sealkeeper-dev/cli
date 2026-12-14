@@ -17,6 +17,7 @@ type Sent = {
   method: string;
   path: string;
   auth: string | null;
+  prefer?: string;
   body: unknown;
 };
 
@@ -81,6 +82,9 @@ describe('sealkeeper testbench', () => {
       method: init?.method ?? 'GET',
       path: `${url.pathname}${url.search}`,
       auth: new Headers(init?.headers).get('Authorization'),
+      ...(new Headers(init?.headers).has('Prefer')
+        ? { prefer: new Headers(init?.headers).get('Prefer') as string }
+        : {}),
       body:
         init?.body === undefined ? undefined : JSON.parse(String(init.body)),
     };
@@ -289,13 +293,25 @@ describe('sealkeeper testbench', () => {
 
     it('add sends the listing id and the cadence, and says the target', async () => {
       reply = () => Response.json(target(9, 'unknown'), { status: 201 });
-      const r = await run('testbench', 'add', LISTING, '--every', '900');
+      const r = await run('testbench', 'add', LISTING, '--every', '10800');
       expect(r).toMatchObject({ code: 0, out: 'on Testbench as target 9\n' });
       expect(sent[0]).toMatchObject({
         method: 'POST',
         path: '/v1/me/testbench/targets',
-        body: { ecAgentId: LISTING, taskEverySeconds: 900 },
+        body: { ecAgentId: LISTING, taskEverySeconds: 10_800 },
       });
+    });
+
+    it('add names the five schedules in its help and says nothing of leaving --every out', () => {
+      const help = createProgram()
+        .commands.find((c) => c.name() === 'testbench')
+        ?.commands.find((c) => c.name() === 'add')
+        ?.helpInformation()
+        .replace(/\s+/g, ' ');
+      expect(help).toContain(
+        '--every <seconds> how often its task check runs, 3600, 10800, 21600, 43200 or 86400 seconds for every 1, 3, 6, 12 or 24 hours',
+      );
+      expect(help).not.toContain('left out');
     });
 
     it('add of an item already on Testbench says so, and --json prints the target', async () => {
@@ -361,17 +377,37 @@ describe('sealkeeper testbench', () => {
       expect(r.err).toContain('Testbench target not found');
     });
 
-    it('run asks for the checks now with an empty body, with --json', async () => {
-      reply = () => new Response(null, { status: 204 });
+    it('run queues the checks and prints the API line of when the results land, with --json', async () => {
+      const text =
+        'Target 9 has its checks queued. Its 11 tests run 3 a minute, so their results land in about 4 minutes. Then sealkeeper testbench list shows its newest check.';
+      reply = () => Response.json({ text }, { status: 200 });
       const r = await run('testbench', 'run', '9');
-      expect(r.out).toBe('target 9 runs its checks now\n');
+      expect(r.code).toBe(0);
+      expect(r.out).toBe(`${text}\n`);
       expect(sent[0]).toMatchObject({
         method: 'POST',
         path: '/v1/me/testbench/targets/9/run',
+        prefer: 'return=representation',
         body: {},
       });
       const j = await run('testbench', 'run', '9', '--json');
+      expect(JSON.parse(j.out)).toEqual({ id: 9, ran: true, text });
+    });
+
+    it('run says the checks are queued when the API answers 204 with no line, with --json', async () => {
+      reply = () => new Response(null, { status: 204 });
+      const r = await run('testbench', 'run', '9');
+      expect(r.code).toBe(0);
+      expect(r.out).toBe('Target 9 has its checks queued.\n');
+      const j = await run('testbench', 'run', '9', '--json');
       expect(JSON.parse(j.out)).toEqual({ id: 9, ran: true });
+    });
+
+    it('run says the checks are queued when a 200 carries no line it reads', async () => {
+      reply = () => Response.json({ text: 7 }, { status: 200 });
+      const r = await run('testbench', 'run', '9');
+      expect(r.code).toBe(0);
+      expect(r.out).toBe('Target 9 has its checks queued.\n');
     });
 
     it('run exits 2 with the API message when the run is refused', async () => {
@@ -545,6 +581,22 @@ describe('sealkeeper testbench', () => {
           },
         },
       ]);
+    });
+
+    it('says how many pushed tests wait for approval on the web', async () => {
+      await writeFile(join(cwd, 'sealkeeper.tests.yaml'), TESTS_YAML);
+      reply = () =>
+        Response.json({
+          suite: 'checkout',
+          made: 1,
+          replaced: 0,
+          removed: 0,
+          waiting: 1,
+        });
+      const r = await run('testbench', 'tests', 'push', '--suite', 'checkout');
+      expect(r.out).toBe(
+        'suite checkout: 1 made, 0 replaced, 0 removed\n1 test waits for your approval on the web before it runs\n',
+      );
     });
 
     it('reads the file given, and --json prints the answer', async () => {

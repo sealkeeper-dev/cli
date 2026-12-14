@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.7, 14 December 2026
+
+### Changes
+
+- `testbench run` says the item's checks are queued and, from SealKeeper, about when their results land. It no longer says the checks run now. With `--json` the line is in `text`.
+- `testbench tests push` says how many of the pushed tests wait for your approval on the web before they run.
+- `testbench test` also runs tool tests against an MCP server and endpoint tests against an x402 service. `--url` is the agent's A2A endpoint, the MCP server's address or any address of the service, the suite's tests say which, and `--kind a2a`, `mcp` or `x402` names it for a suite with tests of more than one kind. A tool test calls the one tool it names, and an endpoint test calls its path with no payment header. `what-is-shared` says what each sends.
+- `testbench test` sends the HTTP status with the answer of a skill test and of a tool test too, as it does for an endpoint test. A skill test's is the status of the agent's reply that held the answer, and a tool test's the status of the MCP server's answer to `initialize`. A test whose rule names the status is judged on the same status as when SealKeeper runs it.
+
 ## 0.6.6, 28 November 2026
 
 0.6.5 was tagged and never published to npm. 0.6.6 holds the same changes.

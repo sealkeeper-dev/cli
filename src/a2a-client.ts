@@ -23,9 +23,10 @@ const AGENT_REDIRECTS_MAX = 3;
 
 export type AgentInput = { kind: 'text' | 'json'; value: string };
 
-// The agent's answer as text, or why there is none, and how long it took.
+// The agent's answer as text with the status of the answer it read, or
+// why there is none, and how long it took.
 export type AgentReply =
-  | { answer: string; latencyMs: number }
+  | { answer: string; latencyMs: number; status: number }
   | { error: Exclude<WatchRunnerError, 'not_run'>; latencyMs: number };
 
 export type AgentDeps = {
@@ -34,14 +35,17 @@ export type AgentDeps = {
   sleep?: (ms: number) => Promise<void>;
 };
 
-type Got = { json: unknown } | { error: Exclude<WatchRunnerError, 'not_run'> };
+type Got =
+  | { json: unknown; status: number }
+  | { error: Exclude<WatchRunnerError, 'not_run'> };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
 // Why a request or the read of its body failed. The request's time ran
-// out, else the agent could not be reached.
-function failureOf(error: unknown): 'timeout' | 'unreachable' {
+// out, else the agent could not be reached. The MCP and path calls of
+// testbench test (service-client.ts) read failures the same way.
+export function failureOf(error: unknown): 'timeout' | 'unreachable' {
   const name = (error as Error | undefined)?.name;
   return name === 'TimeoutError' || name === 'AbortError'
     ? 'timeout'
@@ -73,7 +77,7 @@ function partOf(input: AgentInput): Record<string, unknown> {
 }
 
 // The body of an answer, at most AGENT_ANSWER_MAX_BYTES, or null past it.
-async function readCapped(res: Response): Promise<string | null> {
+export async function readCapped(res: Response): Promise<string | null> {
   if (res.body === null) return '';
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -91,9 +95,9 @@ async function readCapped(res: Response): Promise<string | null> {
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
-// One JSON-RPC request to the agent, its parsed answer or why there is
-// none. A 307 or 308 to the same origin is followed, any other redirect
-// is no answer.
+// One JSON-RPC request to the agent, its parsed answer and status or why
+// there is none. A 307 or 308 to the same origin is followed, any other
+// redirect is no answer.
 async function rpc(
   url: string,
   method: string,
@@ -152,7 +156,7 @@ async function rpc(
       if (!isObject(json) || json.error !== undefined) {
         return { error: 'bad_response' };
       }
-      return { json: json.result };
+      return { json: json.result, status: res.status };
     } catch {
       return { error: 'bad_response' };
     }
@@ -161,9 +165,10 @@ async function rpc(
 
 /*
  * One test's input sent to the agent at url, and its answer as text, the
- * text and data parts in order. A task still submitted or working is
- * polled every AGENT_POLL_EVERY_MS until AGENT_TEST_TIMEOUT_MS after the
- * send. latencyMs runs from the send to the answer.
+ * text and data parts in order, with the status of the send or the poll
+ * that held it. A task still submitted or working is polled every
+ * AGENT_POLL_EVERY_MS until AGENT_TEST_TIMEOUT_MS after the send.
+ * latencyMs runs from the send to the answer.
  */
 export async function askAgent(
   url: string,
@@ -189,7 +194,11 @@ export async function askAgent(
     if ('error' in got) return { error: got.error, latencyMs: elapsed() };
     const read = readA2aAnswer(got.json);
     if (read.kind === 'answer') {
-      return { answer: a2aAnswerText(read.parts), latencyMs: elapsed() };
+      return {
+        answer: a2aAnswerText(read.parts),
+        latencyMs: elapsed(),
+        status: got.status,
+      };
     }
     if (read.kind === 'ended') {
       return { error: 'no_answer', latencyMs: elapsed() };

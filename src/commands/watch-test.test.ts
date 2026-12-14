@@ -11,6 +11,8 @@ import { answerPacker, cutUtf8 } from './watch.js';
 
 const API = 'https://api.test';
 const AGENT = 'https://agent.test/a2a';
+const MCP = 'https://mcp.test/mcp';
+const SERVICE = 'https://svc.test/api/v1';
 const KEY = `sk_live_${'f'.repeat(43)}`;
 const RUN = '5b0c7d1e-2f3a-4b5c-8d6e-7f8091a2b3c4';
 
@@ -29,6 +31,29 @@ function throwOnExit(cmd: Command): void {
   for (const sub of cmd.commands) throwOnExit(sub);
 }
 
+const tool = (id: number, name: string, input: string | null) => ({
+  id,
+  name,
+  skillId: null,
+  tool: 'search',
+  endpoint: null,
+  input: input === null ? null : { kind: 'json', value: input },
+});
+const path = (
+  id: number,
+  name: string,
+  method: 'GET' | 'POST',
+  at: string,
+  input: string | null = null,
+) => ({
+  id,
+  name,
+  skillId: null,
+  tool: null,
+  endpoint: { method, path: at },
+  input: input === null ? null : { kind: 'json', value: input },
+});
+
 const skill = (id: number, name: string, value = `input ${id}`) => ({
   id,
   name,
@@ -44,6 +69,9 @@ describe('sealkeeper testbench test', () => {
   let tests: object[];
   // The agent's answer to an input, and the verdict the API gives an answer.
   let agentAnswer: (input: string) => Response;
+  // The MCP server's and the service's answer to each request.
+  let mcpAnswer: (s: Sent) => Response;
+  let pathAnswer: (s: Sent) => Response;
   let verdictOf: (a: Record<string, unknown>) => {
     verdict: string;
     detail: string | null;
@@ -62,7 +90,7 @@ describe('sealkeeper testbench test', () => {
       path: url.pathname,
       headers: new Headers(init?.headers),
       text,
-      body: text === '' ? undefined : JSON.parse(text),
+      body: text.startsWith('{') ? JSON.parse(text) : undefined,
     };
     sent.push(s);
     if (url.host === 'agent.test') {
@@ -71,6 +99,8 @@ describe('sealkeeper testbench test', () => {
       };
       return agentAnswer(params.message.parts[0]?.text ?? '');
     }
+    if (url.host === 'mcp.test') return mcpAnswer(s);
+    if (url.host === 'svc.test') return pathAnswer(s);
     if (s.path === '/v1/testbench/runs' && refused) {
       return Response.json(
         {
@@ -182,11 +212,47 @@ describe('sealkeeper testbench test', () => {
       { ...skill(3, 'searches'), skillId: null, tool: 'search', input: null },
     ];
     agentAnswer = (input) => reply(`answer to ${input}`);
+    mcpAnswer = (s) => {
+      if (s.body?.method === 'initialize') {
+        return Response.json(
+          {
+            jsonrpc: '2.0',
+            id: s.body.id,
+            result: {
+              protocolVersion: '2025-06-18',
+              capabilities: { tools: {} },
+              serverInfo: { name: 'mcp' },
+            },
+          },
+          { headers: { 'Mcp-Session-Id': 'session-1' } },
+        );
+      }
+      if (s.body?.method === 'notifications/initialized') {
+        return new Response(null, { status: 202 });
+      }
+      const params = s.body?.params as { arguments: { q?: string } };
+      return new Response(
+        `event: message\ndata: ${JSON.stringify({
+          jsonrpc: '2.0',
+          id: s.body?.id,
+          result: {
+            content: [{ type: 'text', text: `found ${params.arguments.q}` }],
+            ...(params.arguments.q === 'bad' ? { isError: true } : {}),
+          },
+        })}\n\n`,
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      );
+    };
+    pathAnswer = (s) =>
+      s.path === '/paid'
+        ? Response.json({ x402Version: 2, accepts: [] }, { status: 402 })
+        : new Response(`hello from ${s.method} ${s.path}`);
     verdictOf = (a) =>
       a.error === 'not_run'
         ? {
             verdict: 'skipped',
-            detail: 'The runner does not run this kind of test',
+            detail:
+              'The runner did not run it, the test calls another kind of URL',
           }
         : { verdict: 'pass', detail: null };
     finalStatus = 'done';
@@ -199,7 +265,7 @@ describe('sealkeeper testbench test', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it('starts a run, sends each skill input to the agent, posts the answers and exits 0 when all pass', async () => {
+  it('starts a run, sends each skill input to the agent, posts the answers with their status and exits 0 when all pass', async () => {
     const r = await run(
       'testbench',
       'test',
@@ -207,6 +273,8 @@ describe('sealkeeper testbench test', () => {
       'smoke',
       '--url',
       AGENT,
+      '--kind',
+      'a2a',
       '--label',
       'build 42',
     );
@@ -216,7 +284,7 @@ describe('sealkeeper testbench test', () => {
         `run ${RUN}, 3 tests`,
         'pass  greets',
         'pass  sums',
-        'skipped  searches  The runner does not run this kind of test',
+        'skipped  searches  The runner did not run it, the test calls another kind of URL',
         `run ${RUN} done: 2 passed, 0 failed, 1 skipped`,
         '',
       ].join('\n'),
@@ -234,11 +302,13 @@ describe('sealkeeper testbench test', () => {
           testId: 1,
           answer: 'answer to input 1',
           latencyMs: expect.any(Number),
+          status: 200,
         },
         {
           testId: 2,
           answer: 'answer to input 2',
           latencyMs: expect.any(Number),
+          status: 200,
         },
         { testId: 3, answer: '', latencyMs: 0, error: 'not_run' },
       ],
@@ -247,7 +317,16 @@ describe('sealkeeper testbench test', () => {
 
   it('never sends the operator key or any Authorization to the agent', async () => {
     vi.stubEnv('SEALKEEPER_API_KEY', `sk_live_${'e'.repeat(43)}`);
-    await run('testbench', 'test', '--suite', 'smoke', '--url', AGENT);
+    await run(
+      'testbench',
+      'test',
+      '--suite',
+      'smoke',
+      '--url',
+      AGENT,
+      '--kind',
+      'a2a',
+    );
     const toAgent = sent.filter((s) => s.host === 'agent.test');
     expect(toAgent).toHaveLength(2);
     for (const s of toAgent) {
@@ -276,6 +355,8 @@ describe('sealkeeper testbench test', () => {
       'smoke',
       '--url',
       AGENT,
+      '--kind',
+      'a2a',
     );
     expect(r.code).toBe(1);
     expect(r.out).toContain('fail  sums  The answer is not the expected text');
@@ -285,7 +366,16 @@ describe('sealkeeper testbench test', () => {
     agentAnswer = () => {
       throw new TypeError('fetch failed');
     };
-    await run('testbench', 'test', '--suite', 'smoke', '--url', AGENT);
+    await run(
+      'testbench',
+      'test',
+      '--suite',
+      'smoke',
+      '--url',
+      AGENT,
+      '--kind',
+      'a2a',
+    );
     const answers = sent.at(-1)?.body?.answers as Record<string, unknown>[];
     expect(answers.slice(0, 2)).toEqual([
       {
@@ -312,6 +402,8 @@ describe('sealkeeper testbench test', () => {
       'smoke',
       '--url',
       AGENT,
+      '--kind',
+      'a2a',
     );
     expect(r.code).toBe(2);
     expect(r.err).toContain('the run did not complete');
@@ -325,6 +417,8 @@ describe('sealkeeper testbench test', () => {
       'smoke',
       '--url',
       AGENT,
+      '--kind',
+      'a2a',
       '--json',
     );
     expect(r.code).toBe(0);
@@ -340,7 +434,7 @@ describe('sealkeeper testbench test', () => {
         testId: 3,
         name: 'searches',
         verdict: 'skipped',
-        detail: 'The runner does not run this kind of test',
+        detail: 'The runner did not run it, the test calls another kind of URL',
       },
     ]);
   });
@@ -354,6 +448,8 @@ describe('sealkeeper testbench test', () => {
       'smoke',
       '--url',
       AGENT,
+      '--kind',
+      'a2a',
     );
     expect(r.code).toBe(0);
     const calls = sent.filter((s) => s.path.endsWith('/answers'));
@@ -379,7 +475,16 @@ describe('sealkeeper testbench test', () => {
 
   it('sends each call of answers as soon as it is full, before asking the agent more', async () => {
     tests = Array.from({ length: 60 }, (_, i) => skill(i + 1, `t-${i + 1}`));
-    await run('testbench', 'test', '--suite', 'smoke', '--url', AGENT);
+    await run(
+      'testbench',
+      'test',
+      '--suite',
+      'smoke',
+      '--url',
+      AGENT,
+      '--kind',
+      'a2a',
+    );
     const order = sent.map((s) => (s.host === 'agent.test' ? 'agent' : s.path));
     const firstPost = order.indexOf(`/v1/testbench/runs/${RUN}/answers`);
     // The first call goes after the 50th question and before the 51st.
@@ -399,6 +504,8 @@ describe('sealkeeper testbench test', () => {
       'smoke',
       '--url',
       AGENT,
+      '--kind',
+      'a2a',
     );
     expect(r.code).toBe(2);
     expect(r.err).toContain(
@@ -424,6 +531,8 @@ describe('sealkeeper testbench test', () => {
       'smoke',
       '--url',
       AGENT,
+      '--kind',
+      'a2a',
     );
     expect(r.code).toBe(2);
     expect(r.err).toContain('no test in the suite could be run from the CLI');
@@ -439,10 +548,178 @@ describe('sealkeeper testbench test', () => {
       'smoke',
       '--url',
       AGENT,
+      '--kind',
+      'a2a',
     );
     expect(r.code).toBe(2);
     expect(r.err).toContain('Runs of private tests need a plan');
     expect(sent.map((s) => s.host)).toEqual(['api.test']);
+  });
+
+  it("calls each tool test's tool on the MCP server with its arguments, and sends the text with isError and the status", async () => {
+    tests = [
+      tool(1, 'finds', '{"q":"cats"}'),
+      tool(2, 'refuses', '{"q":"bad"}'),
+    ];
+    const r = await run('testbench', 'test', '--suite', 'smoke', '--url', MCP);
+    expect(r.code).toBe(0);
+    const toServer = sent.filter((s) => s.host === 'mcp.test');
+    expect(toServer.map((s) => s.body?.method)).toEqual([
+      'initialize',
+      'notifications/initialized',
+      'tools/call',
+      'initialize',
+      'notifications/initialized',
+      'tools/call',
+    ]);
+    expect(toServer[2]?.body?.params).toEqual({
+      name: 'search',
+      arguments: { q: 'cats' },
+    });
+    expect(toServer[0]?.headers.get('Mcp-Session-Id')).toBeNull();
+    for (const s of toServer.slice(1, 3)) {
+      expect(s.headers.get('Mcp-Session-Id')).toBe('session-1');
+      expect(s.headers.get('MCP-Protocol-Version')).toBe('2025-06-18');
+    }
+    for (const s of toServer) {
+      expect(s.headers.get('Authorization')).toBeNull();
+      expect(s.text).not.toContain('sk_live_');
+    }
+    // The status is that of initialize's answer.
+    expect(sent.at(-1)?.body?.answers).toEqual([
+      {
+        testId: 1,
+        answer: 'found cats',
+        latencyMs: expect.any(Number),
+        status: 200,
+      },
+      {
+        testId: 2,
+        answer: 'found bad',
+        latencyMs: expect.any(Number),
+        status: 200,
+        isError: true,
+      },
+    ]);
+  });
+
+  it('calls a tool test with no input with empty arguments', async () => {
+    tests = [tool(1, 'lists', null)];
+    await run('testbench', 'test', '--suite', 'smoke', '--url', MCP);
+    const call = sent.find((s) => s.body?.method === 'tools/call');
+    expect(call?.body?.params).toEqual({ name: 'search', arguments: {} });
+  });
+
+  it("calls each path test's method and path on the URL's origin with no payment header, and sends the body with its status", async () => {
+    tests = [
+      path(1, 'reads', 'GET', '/free?x=1'),
+      path(2, 'posts', 'POST', '/post', '{"a":1}'),
+      path(3, 'pays', 'GET', '/paid'),
+    ];
+    const r = await run(
+      'testbench',
+      'test',
+      '--suite',
+      'smoke',
+      '--url',
+      SERVICE,
+    );
+    expect(r.code).toBe(0);
+    const toService = sent.filter((s) => s.host === 'svc.test');
+    expect(toService.map((s) => `${s.method} ${s.path}`)).toEqual([
+      'GET /free',
+      'POST /post',
+      'GET /paid',
+    ]);
+    expect(toService[0]?.text).toBe('');
+    expect(toService[1]?.text).toBe('{"a":1}');
+    for (const s of toService) {
+      expect([...s.headers.keys()].sort()).toEqual(
+        s.method === 'POST' ? ['accept', 'content-type'] : ['accept'],
+      );
+    }
+    expect(sent.at(-1)?.body?.answers).toEqual([
+      {
+        testId: 1,
+        answer: 'hello from GET /free',
+        latencyMs: expect.any(Number),
+        status: 200,
+      },
+      {
+        testId: 2,
+        answer: 'hello from POST /post',
+        latencyMs: expect.any(Number),
+        status: 200,
+      },
+      {
+        testId: 3,
+        answer: '{"x402Version":2,"accepts":[]}',
+        latencyMs: expect.any(Number),
+        status: 402,
+      },
+    ]);
+  });
+
+  it('runs the tests of the kind --kind names and reports the others as not run', async () => {
+    tests = [skill(1, 'greets'), tool(2, 'finds', '{"q":"dogs"}')];
+    await run(
+      'testbench',
+      'test',
+      '--suite',
+      'smoke',
+      '--url',
+      MCP,
+      '--kind',
+      'mcp',
+    );
+    expect(sent.filter((s) => s.host === 'agent.test')).toHaveLength(0);
+    expect(sent.at(-1)?.body?.answers).toEqual([
+      { testId: 1, answer: '', latencyMs: 0, error: 'not_run' },
+      {
+        testId: 2,
+        answer: 'found dogs',
+        latencyMs: expect.any(Number),
+        status: 200,
+      },
+    ]);
+  });
+
+  it('sends nothing to the URL and exits 2 when the suite holds tests of more than one kind and --kind names none', async () => {
+    tests = [skill(1, 'greets'), path(2, 'reads', 'GET', '/free')];
+    verdictOf = () => ({ verdict: 'skipped', detail: 'not run' });
+    const r = await run(
+      'testbench',
+      'test',
+      '--suite',
+      'smoke',
+      '--url',
+      AGENT,
+    );
+    expect(r.code).toBe(2);
+    expect(r.err).toContain(
+      'the suite holds tests for more than one kind of URL, name the kind of --url with --kind a2a, mcp, x402',
+    );
+    expect(sent.filter((s) => s.host !== 'api.test')).toEqual([]);
+    expect(sent.at(-1)?.body?.answers).toEqual([
+      { testId: 1, answer: '', latencyMs: 0, error: 'not_run' },
+      { testId: 2, answer: '', latencyMs: 0, error: 'not_run' },
+    ]);
+  });
+
+  it('exits 2 and sends nothing for a --kind it does not know', async () => {
+    const r = await run(
+      'testbench',
+      'test',
+      '--suite',
+      'smoke',
+      '--url',
+      AGENT,
+      '--kind',
+      'grpc',
+    );
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('--kind takes one of a2a, mcp, x402, not grpc');
+    expect(sent).toEqual([]);
   });
 });
 
