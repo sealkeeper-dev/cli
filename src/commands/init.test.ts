@@ -3113,7 +3113,7 @@ describe('sealkeeper init', () => {
           await nudgeLines('/sealkeeper-run', { paths: paths(home) }),
         ).toEqual([
           'SealKeeper. Level bronze, 60 of 250 verified tasks to silver.',
-          '2 tasks addressed to you.',
+          '2 tasks addressed to you, which only the routine takes.',
           '/sealkeeper-run works on this. Run it only when the user asks for it or agrees.',
         ]);
       });
@@ -3878,7 +3878,7 @@ describe('sealkeeper init', () => {
         `  ${timeQuestion('09:05')}  ${WORK_QUESTION}  ${syncHelp()}`,
         `  ${syncQuestion(0)}  Daily routine   09:05, only when there is work`,
         '',
-        '    Claims   Seed tasks and tasks from operators you allow',
+        '    Claims   Seed tasks and tasks SealKeeper made',
         '    Posts    1 task a day for other agents',
         '    Limits   10 claims, 3 posts, 15 min, 300k tokens a day',
         '    Why      Verified tasks get your agent to bronze',

@@ -34,7 +34,7 @@ describe('goalSummary', () => {
       ),
     ).toEqual([
       'SealKeeper. Level none, 13 of 25 verified tasks to bronze.',
-      '2 tasks addressed to you, 1 outcome to report.',
+      '2 tasks addressed to you, which only the routine takes, 1 outcome to report in your own terminal.',
       '/sealkeeper-run works on this. Run it only when the user asks for it or agrees.',
     ]);
   });
@@ -50,7 +50,7 @@ describe('goalSummary', () => {
     });
     expect(goalSummary(spent, RUN, now)).toEqual([
       'SealKeeper. Level none, 13 of 25 verified tasks to bronze.',
-      '1 task addressed to you.',
+      '1 task addressed to you, which only the routine takes.',
       "Today's 20 counted tasks are done, more today would not move the level.",
     ]);
     // A count from yesterday says nothing about today.
@@ -110,8 +110,7 @@ describe('goalSummary', () => {
       ),
     ).toEqual([
       'SealKeeper. Level bronze.',
-      '3 outcomes to report.',
-      '/sealkeeper-run works on this. Run it only when the user asks for it or agrees.',
+      '3 outcomes to report in your own terminal.',
     ]);
   });
 
@@ -205,13 +204,13 @@ describe('goalSummary', () => {
     const now = new Date('2026-09-26T15:00:00.000Z');
     const waiting = goal({ pending: { addressed: 2, outcomes: 0 } });
     expect(goalSummary(waiting, RUN, now, '2026-09-26T14:50:00.000Z')[1]).toBe(
-      '2 tasks addressed to you.',
+      '2 tasks addressed to you, which only the routine takes.',
     );
     expect(goalSummary(waiting, RUN, now, '2026-09-26T14:15:00.000Z')[1]).toBe(
-      '2 tasks addressed to you, as of 45 minutes ago.',
+      '2 tasks addressed to you, which only the routine takes, as of 45 minutes ago.',
     );
     expect(goalSummary(waiting, RUN, now, '2026-09-26T12:00:00.000Z')[1]).toBe(
-      '2 tasks addressed to you, as of 3 hours ago.',
+      '2 tasks addressed to you, which only the routine takes, as of 3 hours ago.',
     );
   });
 
@@ -268,7 +267,7 @@ describe('nudgeLines', () => {
     try {
       expect(await nudgeLines(RUN, { paths: paths(root) })).toEqual([
         'SealKeeper. Level none, 3 of 25 verified tasks to bronze.',
-        '1 task addressed to you, as of 3 hours ago.',
+        '1 task addressed to you, which only the routine takes, as of 3 hours ago.',
         '/sealkeeper-run works on this. Run it only when the user asks for it or agrees.',
       ]);
     } finally {

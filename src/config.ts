@@ -97,7 +97,7 @@ export function idProfileUrl(agentId: string): string {
 }
 
 // The guardrails of sealkeeper routine. Set with the defaults from
-// @sealkeeper/schema and changed with routine set. The four daily limits go to
+// @sealkeeper/schema and changed with routine set. The three daily limits go to
 // the API with every call of a run. minutesPerRun and tokensPerRun hold the
 // agent on this machine, tokensPerRun counting what the agent reports, see
 // routine-agent.ts. A limit of 0 turns that kind of work off for routine runs.
@@ -108,7 +108,6 @@ export { ROUTINE_LIMIT_DEFAULTS, ROUTINE_LIMIT_MAX, type RoutineLimitName };
 export const ROUTINE_LIMIT_MIN: Record<RoutineLimitName, number> = {
   claimsPerDay: 0,
   networkClaimsPerDay: 0,
-  confirmsPerDay: 0,
   postsPerDay: 0,
   minutesPerRun: 1,
   tokensPerRun: 1_000,
@@ -122,12 +121,11 @@ const limit = (name: RoutineLimitName) =>
     .max(ROUTINE_LIMIT_MAX[name])
     .default(ROUTINE_LIMIT_DEFAULTS[name]);
 
-// z.object drops keys it does not know, and a missing limit reads as its
-// default.
+// z.object drops keys it does not know, such as the confirmsPerDay of an
+// older file, and a missing limit reads as its default.
 export const RoutineLimits = z.object({
   claimsPerDay: limit('claimsPerDay'),
   networkClaimsPerDay: limit('networkClaimsPerDay'),
-  confirmsPerDay: limit('confirmsPerDay'),
   postsPerDay: limit('postsPerDay'),
   minutesPerRun: limit('minutesPerRun'),
   tokensPerRun: limit('tokensPerRun'),

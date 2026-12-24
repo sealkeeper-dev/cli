@@ -9,12 +9,7 @@ import { INDENT, type Style, type Styled, visibleWidth } from './style.js';
 // under it as it always has.
 
 export type StepKey =
-  | 'key'
-  | 'sign-in'
-  | 'hooks'
-  | 'skill'
-  | 'game'
-  | 'routine';
+  'key' | 'sign-in' | 'hooks' | 'skill' | 'game' | 'routine';
 
 // A step in the order init takes it. A note says what a step can end as
 // while it is still to do. Hooks and the skill with the slash commands are

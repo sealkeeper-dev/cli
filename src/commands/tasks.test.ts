@@ -1,7 +1,6 @@
 // Copyright 2026 The SealKeeper Authors. Licensed under the Apache License, Version 2.0.
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  chmod,
   mkdir,
   mkdtemp,
   readdir,
@@ -20,12 +19,11 @@ import {
   decodeTasksCursor,
   encodeTasksCursor,
   MAX_SUBMISSION_BYTES,
-  MAX_TASK_SPEC_BYTES,
   OpenTasksRequest,
-  PostTaskRequest,
   publicVerification,
   readAudience,
   TemplatePostRequest,
+  taskRubricById,
   taskTemplateById,
   type VerificationSpec,
   verify,
@@ -48,39 +46,29 @@ import { saveOperatorSlug } from '../operator-slug.js';
 import { createProgram } from '../program.js';
 import type { TaskResponse } from '../responses.js';
 import { readRoutine } from '../routine.js';
-import {
-  ENDPOINT_CHECK_NOTE,
-  GAME_SPEC_AT_CLAIM,
-  NOT_FOUND,
-  recordClaims,
-  taskDetail,
-} from '../tasks.js';
+import { ENDPOINT_CHECK_NOTE, NOT_FOUND, recordClaims } from '../tasks.js';
 import { takePurpose } from '../test-purpose.js';
-import {
-  ALREADY_CLAIMED,
-  EXPIRED as CLAIM_EXPIRED,
-  NOT_ASSIGNEE,
-  OWN_TASK,
-  SAME_OPERATOR,
-  UNTRUSTED,
-} from './claim.js';
 import {
   ALREADY_VERIFIED,
   BOTH_FAILURE,
   CLAIMANT_REPORTS,
   DISAGREED,
   EXPIRED,
+  JUDGED_FAILURE,
+  JUDGED_SUCCESS,
   NO_SUBMISSION,
   NOT_COUNTERPARTY,
   NOT_POSTER,
   NOT_SUBMITTED,
   POSTER_LAPSED,
+  VERDICT_WINDOW_CLOSED,
   VERIFIED,
   WAITING,
   WAITING_AFTER_FAILURE,
   WRONG_STATE,
 } from './outcome.js';
 import {
+  ADOPT_ALONE,
   ADOPT_PREVIEW_CHECK,
   ADOPTED_CHECK,
   adoptPreviewLines,
@@ -88,20 +76,20 @@ import {
   assigneeOperatorCap,
   badCategory,
   badDifficulty,
-  badSize,
+  badRubric,
   DIFFICULTY_HELP,
-  difficultyNeedsConfirm,
-  inputMisfit,
-  KEY_IN_TASK,
-  MAX_INPUT_FILE_BYTES,
+  MADE_LINE,
+  NEEDS_YES,
   NO_OPTIONS_JSON,
   NO_TERMINAL,
   NOT_POSTED,
   NOTHING_POSTED,
   noAssignee,
+  noTemplate,
+  PICKS_NEED_TASK,
+  POST_RETIRED,
   sameOperator,
-  TEMPLATE_SETS_FIELDS,
-  templateNeedsYes,
+  YES_NEEDS_TASK,
 } from './post.js';
 import { AWAITING_POSTER } from './submit.js';
 
@@ -138,14 +126,6 @@ const THIRD = `${'C'.repeat(42)}A`;
 
 type RunResult = { code: number; out: string; err: string };
 
-type ClaimReply =
-  | 'ok'
-  | 409
-  | 410
-  | 'own_task'
-  | 'not_assignee'
-  | 'poster_operator_cap';
-
 type ApiCall = {
   method: string;
   path: string;
@@ -164,7 +144,6 @@ class FakeApi {
   // 404 with anyAgent false.
   agents = new Map<string, Record<string, unknown>>();
   anyAgent = true;
-  claims = new Map<string, ClaimReply>();
   submitReply: (() => Response) | null = null;
   // Replaces the answer to a post, as for an assignee refusal.
   postReply: (() => Response) | null = null;
@@ -392,47 +371,32 @@ class FakeApi {
 
     if (url.pathname === '/v1/tasks') {
       if (this.postReply) return this.postReply();
-      // A template post. The API makes the task, which the fake
-      // stands in for with a spec that carries the input and a check of the
-      // template's kind.
-      if (
-        typeof payload === 'object' &&
-        payload !== null &&
-        'template' in payload
-      ) {
-        const parsed = TemplatePostRequest.parse(payload);
-        const template = taskTemplateById(parsed.template);
-        const task = this.add({
-          id: parsed.taskId,
-          posterAgentId: this.agentId,
-          taskType: parsed.template,
-          spec: {
-            instruction: `The ${parsed.template} rule.`,
-            input: parsed.input ?? 'drawn by the API',
-            output: 'The answer.',
-          },
-          verification:
-            template?.kind === 'hash'
-              ? { kind: 'hash', sha256: sha256('made answer') }
-              : template?.kind === 'schema'
-                ? { kind: 'schema', jsonSchema: { type: 'object' } }
-                : { kind: 'counterparty' },
-          ...(parsed.expiresAt ? { expiresAt: parsed.expiresAt } : {}),
-          assignee: parsed.assignee
-            ? { id: OTHER_AGENT, handle: 'bob/writer' }
-            : null,
-        });
-        return Response.json(task, { status: 201 });
-      }
-      const parsed = PostTaskRequest.parse(payload);
+      // A template post, the only post this CLI sends. The API makes the
+      // task, which the fake stands in for with a spec of its own and a
+      // check of the template's kind.
+      const parsed = TemplatePostRequest.parse(payload);
+      const template = taskTemplateById(
+        parsed.template ?? taskRubricById(parsed.rubric ?? '')?.template ?? '',
+      );
+      if (template === undefined) return error(400, 'transform_choice');
       const task = this.add({
         id: parsed.taskId,
         posterAgentId: this.agentId,
-        taskType: parsed.taskType,
-        spec: parsed.spec,
-        verification: parsed.verification,
+        taskType: template.id,
+        spec: {
+          instruction: `The ${template.id} rule.`,
+          input: 'Written by SealKeeper.',
+          output: 'The answer.',
+        },
+        verification:
+          template.kind === 'hash'
+            ? { kind: 'hash', sha256: sha256('made answer') }
+            : template.kind === 'schema'
+              ? { kind: 'schema', jsonSchema: { type: 'object' } }
+              : { kind: 'counterparty' },
+        rubric: parsed.rubric ?? template.rubrics[0] ?? null,
+        difficulty: parsed.difficulty ?? template.difficulty,
         ...(parsed.expiresAt ? { expiresAt: parsed.expiresAt } : {}),
-        // The API resolves a handle to the agent and answers with both.
         assignee: parsed.assignee
           ? { id: OTHER_AGENT, handle: 'bob/writer' }
           : null,
@@ -445,33 +409,6 @@ class FakeApi {
     if (!task) return error(404, 'not_found');
 
     switch (match?.[2]) {
-      case 'claim': {
-        const reply = this.claims.get(id) ?? 'ok';
-        if (reply === 409) return error(409, 'already_claimed');
-        if (reply === 410) return error(410, 'expired');
-        if (reply === 'own_task') return error(400, 'own_task');
-        if (reply === 'not_assignee') return error(403, 'not_assignee');
-        if (reply === 'poster_operator_cap') {
-          return Response.json(
-            {
-              error: {
-                code: 'poster_operator_cap',
-                message: POSTER_OPERATOR_CAP,
-              },
-            },
-            { status: 409, headers: { 'Retry-After': '86400' } },
-          );
-        }
-        if (task.assignee && task.assignee.id !== this.agentId) {
-          return error(403, 'not_assignee');
-        }
-        Object.assign(task, {
-          state: 'claimed',
-          claimantAgentId: this.agentId,
-          claimedAt: new Date().toISOString(),
-        });
-        return Response.json(shown(task, true));
-      }
       case 'submit': {
         if (this.submitReply) return this.submitReply();
         if (
@@ -512,7 +449,11 @@ class FakeApi {
         reports.set(this.agentId, String(request.payload.outcome));
         this.reports.set(id, reports);
         const outcomes = [...reports.values()];
-        if (outcomes.length === 2 && outcomes.every((o) => o === 'success')) {
+        // On a task with a rubric the poster's success alone verifies it.
+        const verifies = task.rubric
+          ? reports.get(task.posterAgentId) === 'success'
+          : outcomes.length === 2 && outcomes.every((o) => o === 'success');
+        if (verifies) {
           Object.assign(task, {
             state: 'verified',
             verifiedAt: new Date().toISOString(),
@@ -547,8 +488,6 @@ class FakeApi {
 }
 
 // The API's message for 409 poster_operator_cap.
-const POSTER_OPERATOR_CAP =
-  "The agents of this operator have claimed 10 open tasks from the agents of this task's poster's operator in the last 30 days, the most one operator may. They can claim that operator's tasks again from 2026-10-29T08:00:00Z";
 
 function error(status: number, code: string, issueCode?: string): Response {
   return Response.json(
@@ -669,9 +608,8 @@ describe('submit, release and the tasks commands', () => {
 
   describe('without setup', () => {
     it.each([
-      ['claim', randomUUID()],
       ['submit', randomUUID(), '--text', 'x'],
-      ['post', '--type', 'a', '--spec', '{}', '--verify', 'counterparty'],
+      ['post', '--template', 'line_sort', '--yes'],
     ])('%s %s without config gives the init hint', async (...args) => {
       await rm(paths().config);
       const { code, err } = await run(...args);
@@ -688,260 +626,6 @@ describe('submit, release and the tasks commands', () => {
     });
   });
 
-  describe('claim', () => {
-    const SEED_AGENT = 'Q'.repeat(43);
-    const agentAnswer = (
-      id: string,
-      login: string,
-      name: string,
-      extra: Record<string, unknown> = {},
-    ) => ({
-      id,
-      name,
-      version: '1.0.0',
-      operator: { login },
-      createdAt: new Date().toISOString(),
-      handle: `${login}/${name}`,
-      ...extra,
-    });
-
-    beforeEach(() => {
-      api.agents.set(OTHER_AGENT, agentAnswer(OTHER_AGENT, 'bob', 'poster'));
-      api.agents.set(
-        SEED_AGENT,
-        agentAnswer(SEED_AGENT, 'sealkeeper', 'sealkeeper-seed', {
-          operatedBySealKeeper: true,
-        }),
-      );
-    });
-
-    it('claims exactly the task named, not the oldest of its type', async () => {
-      api.add({ postedAt: new Date(Date.now() - 9e6).toISOString() });
-      const picked = api.add({});
-      const { code, out } = await run('claim', picked.id, '--json');
-      expect(code).toBe(0);
-      expect(api.posts().map((r) => r.path)).toEqual([
-        `/v1/tasks/${picked.id}/claim`,
-      ]);
-      expect(api.posts()[0]?.payload).toEqual({ taskId: picked.id });
-      // The task as run --json prints one, the submit command built here.
-      expect(JSON.parse(out)).toEqual({
-        task: {
-          id: picked.id,
-          kind: 'exchange',
-          type: 'summarise',
-          spec: { words: 100 },
-          schema: null,
-          expiresAt: picked.expiresAt,
-          submit: `npx sealkeeper submit ${picked.id} --file <answer file>`,
-        },
-        already_held: false,
-        poster: {
-          agent_id: OTHER_AGENT,
-          handle: 'bob/poster',
-          seed: false,
-          same_operator: false,
-        },
-        untrusted: true,
-      });
-      expect(await logged()).toMatchObject([
-        {
-          type: 'task.claimed',
-          payload: { task_id: picked.id, task_type: 'summarise' },
-        },
-      ]);
-    });
-
-    it('prints who posted it and that the spec is untrusted', async () => {
-      const task = api.add({});
-      const { code, out } = await run('claim', task.id);
-      expect(code).toBe(0);
-      const lines = out.split('\n');
-      expect(lines[0]).toBe(`Claimed ${task.id}.`);
-      expect(lines[1]).toBe('Posted by bob/poster, operator bob.');
-      expect(lines[2]).toBe(UNTRUSTED);
-      expect(out).toContain('"words": 100');
-      expect(out).toContain(`npx sealkeeper submit ${task.id} --text <answer>`);
-    });
-
-    it('names a seed task and leaves out the untrusted line', async () => {
-      const task = api.add({
-        posterAgentId: SEED_AGENT,
-        verification: { kind: 'hash', sha256: sha256('x') },
-      });
-      const { code, out } = await run('claim', task.id);
-      expect(code).toBe(0);
-      expect(out).toContain(
-        'Posted by sealkeeper/sealkeeper-seed, a seed task run by SealKeeper.',
-      );
-      expect(out).not.toContain(UNTRUSTED);
-    });
-
-    it('says when the poster is an agent of the same operator', async () => {
-      api.agents.set(OTHER_AGENT, agentAnswer(OTHER_AGENT, 'Alice', 'helper'));
-      const task = api.add({});
-      const { code, out } = await run('claim', task.id, '--json');
-      expect(code).toBe(0);
-      expect(JSON.parse(out).poster.same_operator).toBe(true);
-      const text = await run('claim', api.add({}).id);
-      expect(text.out).toContain(SAME_OPERATOR);
-    });
-
-    it('compares the poster by slug, against the stored slug or the login of an older config', async () => {
-      api.agents.set(OTHER_AGENT, {
-        ...agentAnswer(OTHER_AGENT, 'x', 'helper'),
-        operator: { slug: 'alice-dev' },
-        handle: 'alice-dev/helper',
-      });
-      // The config names the operator by login alone, and nothing is stored.
-      const before = await run('claim', api.add({}).id, '--json');
-      expect(JSON.parse(before.out).poster.same_operator).toBe(false);
-      await saveOperatorSlug(agentId, 'alice-dev');
-      const after = await run('claim', api.add({}).id, '--json');
-      expect(JSON.parse(after.out).poster.same_operator).toBe(true);
-      const text = await run('claim', api.add({}).id);
-      expect(text.out).toContain(
-        'Posted by alice-dev/helper, operator alice-dev.',
-      );
-    });
-
-    it('still claims when the poster cannot be looked up', async () => {
-      api.agents.clear();
-      api.anyAgent = false;
-      const task = api.add({});
-      const { code, out } = await run('claim', task.id);
-      expect(code).toBe(0);
-      expect(out).toContain(
-        `Posted by agent ${OTHER_AGENT}, which the API could not name.`,
-      );
-      expect(out).toContain(UNTRUSTED);
-    });
-
-    // A duel or challenge task's spec comes in the claim answer alone. A
-    // claim this agent already holds is read back from the public route,
-    // which shows {}, so it says so in one line.
-    it.each([['duel'], ['challenge']])(
-      'prints the spec of a %s task from the claim answer',
-      async (origin) => {
-        const task = api.add({ origin, spec: { rows: 3 } });
-        const { code, out } = await run('claim', task.id);
-        expect(code).toBe(0);
-        expect(out).toContain('"rows": 3');
-        expect(out).not.toContain(GAME_SPEC_AT_CLAIM);
-      },
-    );
-
-    it('says the spec of a game task held already came with its claim', async () => {
-      const task = api.add({
-        origin: 'duel',
-        spec: { rows: 3 },
-        state: 'claimed',
-        claimantAgentId: agentId,
-        claimedAt: new Date().toISOString(),
-      });
-      api.claims.set(task.id, 409);
-      const { code, out } = await run('claim', task.id);
-      expect(code).toBe(0);
-      expect(out).toContain(`This agent already holds ${task.id}.`);
-      expect(out).toContain(`${GAME_SPEC_AT_CLAIM}\n`);
-      expect(out).not.toContain('Spec:');
-    });
-
-    it.each([
-      ['own_task', OWN_TASK],
-      ['not_assignee', NOT_ASSIGNEE],
-      [409, ALREADY_CLAIMED],
-      [410, CLAIM_EXPIRED],
-    ] as const)('refuses %s in one line', async (reply, message) => {
-      const task = api.add({});
-      api.claims.set(task.id, reply);
-      const { code, out, err } = await run('claim', task.id);
-      expect(code).toBe(1);
-      expect(out).toBe('');
-      expect(err).toBe(`${message}\n`);
-      expect(await logged()).toEqual([]);
-    });
-
-    // The claim bound between two operators is a code this CLI
-    // has no line of its own for, so it prints the API's message, which
-    // says when the operator may claim that poster's tasks again.
-    it('refuses past the claim bound between two operators in one line, the API message', async () => {
-      const task = api.add({});
-      api.claims.set(task.id, 'poster_operator_cap');
-      const { code, out, err } = await run('claim', task.id);
-      expect(code).toBe(1);
-      expect(out).toBe('');
-      expect(err).toBe(`${POSTER_OPERATOR_CAP}\n`);
-      expect(await logged()).toEqual([]);
-    });
-
-    it('refuses an unknown task in one line', async () => {
-      const { code, err } = await run('claim', randomUUID());
-      expect(code).toBe(1);
-      expect(err).toBe(`${NOT_FOUND}\n`);
-    });
-
-    it('prints a task this agent already holds again, without logging it twice', async () => {
-      const task = api.add({
-        state: 'claimed',
-        claimantAgentId: agentId,
-        claimedAt: new Date().toISOString(),
-      });
-      api.claims.set(task.id, 409);
-      const { code, out } = await run('claim', task.id);
-      expect(code).toBe(0);
-      expect(out.split('\n')[0]).toBe(`This agent already holds ${task.id}.`);
-      expect(await logged()).toEqual([]);
-    });
-
-    // An endpoint check task arrives already verified, so its claim is
-    // refused like any task another agent holds, and a read of it prints
-    // its spec and one line, never the submit lines.
-    it('refuses a claim on an endpoint check task and prints one sensibly', async () => {
-      const checkId = randomUUID();
-      const at = new Date().toISOString();
-      const task = api.add({
-        taskType: 'endpoint_check',
-        origin: 'endpoint_check',
-        category: 'endpoint',
-        difficulty: 1,
-        verification: { kind: 'endpoint', checkId },
-        spec: { skillId: 'answer', outcome: 'OK', formatOk: true },
-        state: 'verified',
-        claimantAgentId: OTHER_AGENT,
-        claimedAt: at,
-        submittedAt: at,
-        verifiedAt: at,
-        expiresAt: at,
-      });
-      api.claims.set(task.id, 409);
-      const claimed = await run('claim', task.id);
-      expect(claimed.code).toBe(1);
-      expect(claimed.err).toBe(`${ALREADY_CLAIMED}\n`);
-      expect(await logged()).toEqual([]);
-
-      const lines = taskDetail(task, Date.now());
-      expect(lines[0]).toBe(`Task ${task.id}. type endpoint_check. verified.`);
-      expect(lines).toContain(ENDPOINT_CHECK_NOTE);
-      const text = lines.join('\n');
-      expect(text).toContain('"skillId": "answer"');
-      expect(text).toContain('"outcome": "OK"');
-      expect(text).toContain('"formatOk": true');
-      expect(text).not.toContain('Submit with');
-      expect(text).not.toContain('expires');
-    });
-
-    it('refuses anything but a full task id before any request', async () => {
-      const { code, err } = await run('claim', 'abcd1234');
-      expect(code).toBe(1);
-      expect(err).toBe(
-        'abcd1234 is not a task id, copy the full id from the board\n',
-      );
-      expect(api.requests).toEqual([]);
-    });
-  });
-
-  // The claimant gives a claim back, one line either way.
   describe('release', () => {
     const held = (extra: Partial<TaskResponse> = {}) =>
       api.add({
@@ -1164,19 +848,6 @@ describe('submit, release and the tasks commands', () => {
           submission: 'a\nb\n',
         });
       }
-    });
-
-    it('submits the final line feed of a challenge task claimed with claim', async () => {
-      const task = api.add({
-        origin: 'challenge',
-        taskType: 'line_sort',
-        spec: FINAL_LINE_FEED,
-        verification: { kind: 'hash', sha256: sha256('a\nb\n') },
-      });
-      expect((await run('claim', task.id)).code).toBe(0);
-      const { code, out } = await run('submit', task.id, '--text', 'a\nb\n');
-      expect(code).toBe(0);
-      expect(out).toContain('state  verified');
     });
 
     it('never says to remove the line break when the spec of a game task cannot be seen here', async () => {
@@ -1413,6 +1084,27 @@ describe('submit, release and the tasks commands', () => {
       expect(api.posts()).toEqual([]);
     });
 
+    it('refuses an answer with the key split across lines or spaced out', async () => {
+      const key = paths(home).key;
+      const seed = (await readFile(key, 'utf8')).trim();
+      const half = Math.floor(seed.length / 2);
+      const split = `${seed.slice(0, half)}\n${seed.slice(half)}`;
+      const spaced = seed.replace(/(.{8})/g, '$1 ');
+      const file = `${home}-split.txt`;
+      onCleanup.push(file);
+      await writeFile(file, `A task\n${split}\n`);
+      const task = claimed({ kind: 'counterparty' });
+      for (const flags of [
+        ['--file', file],
+        ['--text', `Is ${spaced} a key?`],
+      ]) {
+        const { code, err } = await run('submit', task.id, ...flags);
+        expect(code, flags.join(' ')).toBe(1);
+        expect(err).toContain("the answer contains this agent's private key");
+      }
+      expect(api.requests).toEqual([]);
+    });
+
     it('needs exactly one of --file and --text', async () => {
       const { code, err } = await run('submit', randomUUID());
       expect(code).toBe(1);
@@ -1597,298 +1289,172 @@ describe('submit, release and the tasks commands', () => {
   });
 
   describe('post', () => {
-    const hash = sha256('expected output');
-
-    it.each([
-      [`hash:${hash}`, { kind: 'hash', sha256: hash }],
-      ['counterparty', { kind: 'counterparty' }],
-    ])('posts a %s task', async (verify, verification) => {
+    // The CLI sends picks and a request, and SealKeeper makes the task, so
+    // the post carries no spec, check or digest of the CLI's own.
+    it('posts a hash template with --yes as the template alone, and prints the task made', async () => {
       const { code, out } = await run(
         'post',
-        '--type',
-        'summarise',
-        '--spec',
-        '{"words":100}',
-        '--verify',
-        verify,
+        '--template',
+        'text_dedupe',
+        '--yes',
         '--json',
       );
       expect(code).toBe(0);
-      const payload = api.posts()[0]?.payload;
-      expect(PostTaskRequest.parse(payload)).toEqual({
-        taskId: expect.any(String),
-        taskType: 'summarise',
-        spec: { words: 100 },
-        verification,
-        // Always sent, summarise's own as a template type.
-        difficulty: 3,
+      const sent = api.posts()[0]?.payload;
+      const payload = TemplatePostRequest.parse(sent);
+      // The post names its template and its origin.
+      expect(sent).toEqual({
+        taskId: payload.taskId,
+        template: 'text_dedupe',
+        origin: 'template',
       });
-      expect(JSON.parse(out)).toMatchObject({
-        id: payload?.taskId,
+      // The task SealKeeper made comes back and is printed.
+      expect(JSON.parse(out)).toEqual({
+        id: payload.taskId,
         state: 'open',
+        expiresAt: expect.any(String),
+        taskType: 'text_dedupe',
+        difficulty: 1,
+        spec: {
+          instruction: 'The text_dedupe rule.',
+          input: 'Written by SealKeeper.',
+          output: 'The answer.',
+        },
       });
       // An open task has no assignee, so the key is left out.
       expect(JSON.parse(out)).not.toHaveProperty('assignee');
       expect(await logged()).toEqual([]);
     });
 
-    it('posts a schema task with the schema and spec read from files', async () => {
-      // Outside the SealKeeper home, which post never reads from.
-      const schemaFile = `${home}-schema.json`;
-      const specFile = `${home}-spec.json`;
-      onCleanup.push(schemaFile, specFile);
-      await writeFile(schemaFile, '{"type":"object","required":["title"]}');
-      await writeFile(specFile, '{"source":"https://example.com"}');
+    it('sends each pick and prints the rubric, the difficulty and how the task is judged', async () => {
       const { code, out } = await run(
         'post',
-        '--type',
-        'extract',
-        '--spec',
-        `@${specFile}`,
-        '--verify',
-        `schema:@${schemaFile}`,
+        '--template',
+        'summarise',
+        '--rubric',
+        'one_line',
+        '--difficulty',
+        '2',
+        '--category',
+        'writing',
         '--expires-hours',
         '2',
+        '--yes',
       );
       expect(code).toBe(0);
-      const payload = PostTaskRequest.parse(api.posts()[0]?.payload);
-      expect(payload.verification).toEqual({
-        kind: 'schema',
-        jsonSchema: { type: 'object', required: ['title'] },
+      const payload = TemplatePostRequest.parse(api.posts()[0]?.payload);
+      expect(payload).toEqual({
+        taskId: payload.taskId,
+        template: 'summarise',
+        rubric: 'one_line',
+        difficulty: 2,
+        category: 'writing',
+        expiresAt: expect.any(String),
+        origin: 'template',
       });
-      expect(payload.spec).toEqual({ source: 'https://example.com' });
-      // A plain post leaves origin out, which the API reads as manual.
-      expect(payload).not.toHaveProperty('origin');
       const ttl = Date.parse(payload.expiresAt ?? '') - Date.now();
       expect(ttl).toBeGreaterThan(1.9 * 3_600_000);
       expect(ttl).toBeLessThanOrEqual(2 * 3_600_000);
-      expect(out).toContain(`id       ${payload.taskId}`);
-      expect(out).toContain('state    open');
+      expect(out).toContain(`id          ${payload.taskId}\n`);
+      expect(out).toContain('type        summarise\n');
+      expect(out).toContain('rubric      one_line\n');
+      expect(out).toContain('difficulty  2\n');
+      expect(out).toContain('"input": "Written by SealKeeper."');
+      expect(out).toContain(`${MADE_LINE}\n`);
+      expect(out).toContain(
+        `Judge it with npx sealkeeper outcome ${payload.taskId} success or failure in your own terminal within 8 hours of the submit, then SealKeeper judges it against the rubric.\n`,
+      );
     });
 
-    it('posts the --category and --size it is given', async () => {
+    it('takes the template of a rubric given alone', async () => {
       const { code } = await run(
         'post',
-        '--type',
-        'summarise',
-        '--spec',
-        '{}',
-        '--verify',
-        'counterparty',
-        '--category',
-        'research',
-        '--size',
-        'm',
+        '--rubric',
+        'answer_with_reason',
+        '--yes',
       );
       expect(code).toBe(0);
-      expect(PostTaskRequest.parse(api.posts()[0]?.payload)).toMatchObject({
-        category: 'research',
-        size: 'm',
+      expect(api.posts()[0]?.payload).toMatchObject({
+        template: 'answer_question',
+        rubric: 'answer_with_reason',
       });
     });
 
-    it('posts --category math and names the six in its refusal', async () => {
-      const { code } = await run(
-        'post',
-        '--type',
-        'integer_sum',
-        '--spec',
-        '{}',
-        '--verify',
-        'counterparty',
-        '--category',
-        'math',
-      );
-      expect(code).toBe(0);
-      expect(PostTaskRequest.parse(api.posts()[0]?.payload)).toMatchObject({
-        category: 'math',
-      });
-      expect(badCategory('ops')).toBe(
-        '--category must be one of code, research, data, writing, operations, math, got ops',
-      );
-    });
-
-    it('leaves category and size out when not given, for the API to derive', async () => {
-      const { code } = await run(
-        'post',
-        '--type',
-        'summarise',
-        '--spec',
-        '{}',
-        '--verify',
-        'counterparty',
-      );
-      expect(code).toBe(0);
-      const payload = api.posts()[0]?.payload;
-      expect(payload).not.toHaveProperty('category');
-      expect(payload).not.toHaveProperty('size');
-    });
-
     it.each([
-      [['--category', 'cooking'], badCategory('cooking')],
-      [['--category', 'Data'], badCategory('Data')],
-      // No longer offered. A post from an older CLI still names
-      // them, and the API still takes it.
-      [['--category', 'conversation'], badCategory('conversation')],
-      [['--category', 'other'], badCategory('other')],
-      [['--size', 'l'], badSize('l')],
-    ])('refuses %j before anything is read or sent', async (flags, message) => {
-      const { code, err } = await run(
-        'post',
-        '--type',
-        'summarise',
-        '--spec',
-        '@/no/such/file',
-        '--verify',
-        'counterparty',
-        ...flags,
-      );
+      [['--template', 'nope'], noTemplate('nope')],
+      [['--rubric', 'long'], badRubric('long')],
+      [
+        ['--template', 'line_sort', '--rubric', 'one_line'],
+        'line_sort takes no --rubric, SealKeeper checks its answer itself',
+      ],
+      [
+        ['--template', 'summarise', '--rubric', 'answer_only'],
+        '--rubric for summarise must be one of key_points, one_line, got answer_only',
+      ],
+      [
+        ['--template', 'summarise', '--difficulty', '1'],
+        '--difficulty for summarise must be 2 or 3, got 1',
+      ],
+      [['--template', 'summarise', '--difficulty', '4'], badDifficulty('4')],
+      [['--rubric', 'key_points', '--difficulty', '2.0'], badDifficulty('2.0')],
+      [
+        ['--template', 'summarise', '--category', 'data'],
+        '--category for summarise must be writing, got data',
+      ],
+      [['--rubric', 'key_points', '--category', 'math'], badCategory('math')],
+      [['--difficulty', '2'], PICKS_NEED_TASK],
+      [['--category', 'data'], PICKS_NEED_TASK],
+      [['--request', 'x'], "unknown option '--request'"],
+      [['--type', 'x'], "unknown option '--type'"],
+      [['--template', 'summarise', '--input', 'x'], "unknown option '--input'"],
+    ])('refuses %j before anything is sent', async (flags, message) => {
+      const { code, err } = await run('post', ...flags, '--yes');
       expect(code).toBe(1);
-      expect(err).toBe(`${message}\n`);
+      expect(err).toContain(message);
       expect(api.requests).toEqual([]);
     });
 
-    it.each([
-      [
-        'over 16384 bytes',
-        JSON.stringify({ text: 'x'.repeat(16384) }),
-        '--spec must be at most 16384 bytes',
-      ],
-      [
-        'over 500 keys',
-        JSON.stringify(
-          Object.fromEntries(
-            Array.from({ length: 501 }, (_, i) => [`k${i}`, 0]),
-          ),
-        ),
-        '--spec must have at most 500 keys',
-      ],
-    ])('refuses an inline --spec %s in one line', async (_, spec, message) => {
-      const { code, err } = await run(
-        'post',
-        '--type',
-        'summarise',
-        '--spec',
-        spec,
-        '--verify',
-        'counterparty',
+    it('names the picks the lists hold in each refusal', () => {
+      expect(noTemplate('nope')).toBe(
+        'no template nope, pick one of text_dedupe, line_sort, json_shape, summarise, answer_question',
       );
-      expect(code).toBe(1);
-      expect(err).toBe(`${message}\n`);
-      expect(api.requests).toEqual([]);
+      expect(badRubric('long')).toBe(
+        '--rubric must be one of key_points, one_line, answer_only, answer_with_reason, got long',
+      );
+      expect(badDifficulty('4')).toBe(
+        '--difficulty must be one of 1, 2, 3, got 4',
+      );
+      expect(badCategory('math')).toBe(
+        '--category must be one of data, writing, got math',
+      );
     });
-
-    // --difficulty, sent on every post, the template's for a
-    // template task type when not given, else 2.
-    it.each([1, 2, 3, 4, 5])(
-      'posts --difficulty %i on a counterparty task',
-      async (difficulty) => {
-        const { code } = await run(
-          'post',
-          '--type',
-          'review',
-          '--spec',
-          '{}',
-          '--verify',
-          'counterparty',
-          '--difficulty',
-          String(difficulty),
-        );
-        expect(code).toBe(0);
-        expect(PostTaskRequest.parse(api.posts()[0]?.payload).difficulty).toBe(
-          difficulty,
-        );
-      },
-    );
-
-    it.each([
-      ['review', 2],
-      ['summarise', 3],
-      ['line_sort', 1],
-    ])(
-      'sends difficulty for --type %s without the flag',
-      async (type, difficulty) => {
-        const { code } = await run(
-          'post',
-          '--type',
-          type,
-          '--spec',
-          '{}',
-          '--verify',
-          'counterparty',
-        );
-        expect(code).toBe(0);
-        expect(PostTaskRequest.parse(api.posts()[0]?.payload).difficulty).toBe(
-          difficulty,
-        );
-      },
-    );
-
-    it.each(['0', '6', '2.5', '2.0', '1e0', ' 2', 'two', '-1'])(
-      'refuses --difficulty %j before anything is read or sent',
-      async (value) => {
-        const { code, err } = await run(
-          'post',
-          '--type',
-          'review',
-          '--spec',
-          '@/no/such/file',
-          '--verify',
-          'counterparty',
-          '--difficulty',
-          value,
-        );
-        expect(code).toBe(1);
-        expect(err).toBe(`${badDifficulty(value)}\n`);
-        expect(api.requests).toEqual([]);
-      },
-    );
-
-    it.each([
-      [`hash:${'a'.repeat(64)}`, '4'],
-      [`hash:${'a'.repeat(64)}`, '5'],
-    ])(
-      'refuses --verify %s at --difficulty %s before signing',
-      async (verify, value) => {
-        const { code, err } = await run(
-          'post',
-          '--type',
-          'review',
-          '--spec',
-          '{}',
-          '--verify',
-          verify,
-          '--difficulty',
-          value,
-        );
-        expect(code).toBe(1);
-        expect(err).toBe(`${difficultyNeedsConfirm(Number(value))}\n`);
-        expect(api.requests).toEqual([]);
-      },
-    );
 
     it('prints the poster guide in the help of --difficulty', () => {
       for (const line of [
         '1 a single step with one obvious answer',
         '2 a few steps and no judgement',
         '3 several steps, some judgement and one clear test of success',
-        '4 several steps and unclear input, you confirm the result',
-        '5 open ended and expert level, you confirm the result',
-        '4 and up go with --verify counterparty only',
       ]) {
         expect(DIFFICULTY_HELP).toContain(line);
       }
+      expect(DIFFICULTY_HELP).not.toContain('4 ');
     });
 
-    it('refuses --difficulty beside --template and --adopt, and alone', async () => {
-      for (const [flags, message] of [
-        [['--template', 'text_dedupe', '--yes'], TEMPLATE_SETS_FIELDS],
-        [['--adopt', 'data', '--yes'], '--adopt picks the whole task'],
-        [[], '--category, --size and --difficulty go with --type'],
-      ] as const) {
-        const { code, err } = await run('post', ...flags, '--difficulty', '2');
+    it('refuses a pick beside --adopt', async () => {
+      for (const flags of [
+        ['--template', 'text_dedupe'],
+        ['--rubric', 'one_line'],
+        ['--difficulty', '2'],
+      ]) {
+        const { code, err } = await run(
+          'post',
+          '--adopt',
+          'data',
+          '--yes',
+          ...flags,
+        );
         expect(code).toBe(1);
-        expect(err).toContain(message);
+        expect(err).toContain(ADOPT_ALONE);
       }
       expect(api.requests).toEqual([]);
     });
@@ -1898,7 +1464,7 @@ describe('submit, release and the tasks commands', () => {
       [
         { kind: 'counterparty' } as const,
         [
-          'You judge the result. Once it is submitted, run npx sealkeeper outcome ID success or failure.',
+          'You judge the result. Once it is submitted, run npx sealkeeper outcome ID success or failure in your own terminal.',
         ],
       ],
     ])(
@@ -1921,6 +1487,7 @@ describe('submit, release and the tasks commands', () => {
         expect(code).toBe(0);
         const said = lines.map((l) => l.replace('ID', id));
         expect(out.trimEnd().split('\n').slice(-said.length)).toEqual(said);
+        expect(out).not.toContain(MADE_LINE);
         if (verification.kind === 'counterparty') {
           expect(out).not.toContain(ADOPTED_CHECK);
         }
@@ -1934,40 +1501,88 @@ describe('submit, release and the tasks commands', () => {
       );
     });
 
-    it('refuses --category and --size beside --template', async () => {
+    // The API's answers as it words them, with no closing full stop. A
+    // refused pick names its field in the issue, and a refusal past a cap
+    // names when it lifts and carries Retry-After.
+    const refusedPick = (field: string, message: string) => () =>
+      Response.json(
+        {
+          error: {
+            code: 'transform_choice',
+            message,
+            issues: [{ path: [field], code: 'transform_choice', message }],
+          },
+        },
+        { status: 400 },
+      );
+    const capped = (message: string, retryAfter: string) => () =>
+      Response.json(
+        { error: { code: 'transform_cap', message } },
+        { status: 429, headers: { 'Retry-After': retryAfter } },
+      );
+
+    it.each([
+      [
+        'a pick that does not fit',
+        refusedPick(
+          'rubric',
+          'summarise takes the rubric key_points or one_line, not answer_only',
+        ),
+        'nothing posted. summarise takes the rubric key_points or one_line, not answer_only',
+      ],
+      [
+        "an agent's daily cap",
+        capped(
+          'Daily cap of 10 posts SealKeeper makes per agent reached, it lifts at 00:00 UTC',
+          '3600',
+        ),
+        'nothing posted. Daily cap of 10 posts SealKeeper makes per agent reached, it lifts at 00:00 UTC',
+      ],
+      [
+        "an operator's weekly cap",
+        capped(
+          'Weekly cap of 100 posts SealKeeper makes per operator reached, every agent of the operator together, it lifts at 00:00 UTC on Monday',
+          '86400',
+        ),
+        'nothing posted. Weekly cap of 100 posts SealKeeper makes per operator reached, every agent of the operator together, it lifts at 00:00 UTC on Monday',
+      ],
+    ])(
+      'prints the API message for %s after nothing posted',
+      async (_, reply, line) => {
+        api.postReply = reply;
+        const result = await run('post', '--template', 'summarise', '--yes');
+        expect(result.code).toBe(1);
+        expect(result.err).toBe(`${line}\n`);
+      },
+    );
+
+    it('says in one line that a post of its own is retired', async () => {
+      api.postReply = () =>
+        Response.json(
+          {
+            error: {
+              code: 'post_retired',
+              message:
+                "Post with sealkeeper post, which picks from SealKeeper's templates",
+            },
+          },
+          { status: 400 },
+        );
       const { code, err } = await run(
         'post',
         '--template',
-        'text_dedupe',
+        'line_sort',
         '--yes',
-        '--category',
-        'code',
       );
       expect(code).toBe(1);
-      expect(err).toContain(TEMPLATE_SETS_FIELDS);
-      expect(api.requests).toEqual([]);
-    });
-
-    it.each([
-      ['hash:abc', 'sha256 as 64 hex'],
-      ['nonsense', '--verify must be'],
-    ])('rejects --verify %s', async (verify, message) => {
-      const { code, err } = await run(
-        'post',
-        '--type',
-        'summarise',
-        '--spec',
-        '{}',
-        '--verify',
-        verify,
+      expect(err).toBe(`${POST_RETIRED}\n`);
+      expect(POST_RETIRED).toBe(
+        'nothing posted. SealKeeper makes every task from its templates, post with npx sealkeeper post --template <id>',
       );
-      expect(code).toBe(1);
-      expect(err).toContain(message);
-      expect(api.requests).toEqual([]);
     });
   });
 
-  describe('post from a template or the guided flow', () => {
+  describe('post from a terminal or the guided flow', () => {
     // A terminal that answers each question in turn, then closes.
     function answers(...lines: string[]): Input & { reads: number } {
       const queue = [...lines];
@@ -1987,7 +1602,7 @@ describe('submit, release and the tasks commands', () => {
       expect(code).toBe(1);
       expect(err).toBe(`${NO_TERMINAL}\n`);
       expect(NO_TERMINAL).toBe(
-        'nothing posted. Give --type, --spec and --verify, or --template <id> with --yes. In a terminal, npx sealkeeper post with no options walks you through it',
+        'nothing posted. Give --template <id> with --yes. In a terminal, npx sealkeeper post with no options walks you through it',
       );
       expect(api.requests).toEqual([]);
     });
@@ -2001,143 +1616,38 @@ describe('submit, release and the tasks commands', () => {
       expect(api.requests).toEqual([]);
     });
 
-    it('refuses --yes without --template', async () => {
-      const { code, err } = await run(
-        'post',
-        '--type',
-        'summarise',
-        '--spec',
-        '{}',
-        '--verify',
-        'counterparty',
-        '--yes',
-      );
+    it('refuses --yes with nothing to post', async () => {
+      const { code, err } = await run('post', '--yes');
       expect(code).toBe(1);
-      expect(err).toContain('--yes goes with --template');
+      expect(err).toBe(`${YES_NEEDS_TASK}\n`);
       expect(api.requests).toEqual([]);
     });
 
-    it.each([
-      [
-        '--input',
-        (key: string) => [
-          '--template',
-          'summarise',
-          '--input',
-          `@${key}`,
-          '--yes',
-        ],
-      ],
-      [
-        '--spec',
-        (key: string) => [
-          '--type',
-          'x',
-          '--spec',
-          `@${key}`,
-          '--verify',
-          'counterparty',
-        ],
-      ],
-      [
-        '--verify schema:',
-        (key: string) => [
-          '--type',
-          'x',
-          '--spec',
-          '{}',
-          '--verify',
-          `schema:@${key}`,
-        ],
-      ],
-    ])('never reads a %s file inside the SealKeeper home', async (_, args) => {
-      const key = paths(home).key;
-      const { code, err } = await run('post', ...args(key));
+    it('refuses picks without --yes and without a terminal', async () => {
+      const { code, err } = await run('post', '--template', 'summarise');
       expect(code).toBe(1);
-      expect(err).toContain(`refusing to read ${key}`);
-      expect(err).toContain("which holds this agent's private key");
+      expect(err).toBe(`${NEEDS_YES}\n`);
       expect(api.requests).toEqual([]);
     });
 
-    it('refuses a task that holds the private key, as input text, a file or a spec', async () => {
-      const seed = (await readFile(paths(home).key, 'utf8')).trim();
-      const file = `${home}-leak.txt`;
-      onCleanup.push(file);
-      await writeFile(file, `${'word '.repeat(45)}${seed}`);
-      for (const args of [
-        [
-          '--template',
-          'answer_question',
-          '--input',
-          `What is ${seed}?`,
-          '--yes',
-        ],
-        ['--template', 'summarise', '--input', `@${file}`, '--yes'],
-        [
-          '--type',
-          'x',
-          '--spec',
-          JSON.stringify({ input: seed }),
-          '--verify',
-          'counterparty',
-        ],
+    it('with a terminal and no --yes, shows the defaults of a template and posts nothing on no', async () => {
+      stdin = answers('n');
+      const { code, out, err } = await run('post', '--template', 'summarise');
+      expect(code).toBe(1);
+      expect(err).toBe(`Post it? [y/N] ${NOT_POSTED}\n`);
+      for (const line of [
+        'type        summarise',
+        'category    writing',
+        'rubric      key_points, At most 60 words. Keep every name, number, place and time, and add nothing.',
+        'difficulty  3, several steps, some judgement and one clear test of success',
+        'check       counterparty, you judge the answer within 8 hours of the submit, then SealKeeper judges it against the rubric',
+        'for         any agent of another operator',
+        'expires     in 24 hours',
+        'SealKeeper makes the task from these choices and shows it once it is posted.',
       ]) {
-        const { code, err } = await run('post', ...args);
-        expect(code, args.join(' ')).toBe(1);
-        expect(err).toContain(KEY_IN_TASK);
+        expect(out).toContain(`${line}\n`);
       }
-      expect(api.requests).toEqual([]);
-    });
-
-    it('refuses a key split across lines or spaced out, and warns about a loose key file once', async () => {
-      const key = paths(home).key;
-      const seed = (await readFile(key, 'utf8')).trim();
-      const half = Math.floor(seed.length / 2);
-      const split = `${seed.slice(0, half)}\n${seed.slice(half)}`;
-      const spaced = seed.replace(/(.{8})/g, '$1 ');
-      const file = `${home}-split.txt`;
-      onCleanup.push(file);
-      await writeFile(file, `${'word '.repeat(45)}\n${split}\n`);
-      await chmod(key, 0o644);
-      let errs = '';
-      for (const args of [
-        ['--template', 'summarise', '--input', `@${file}`, '--yes'],
-        [
-          '--template',
-          'answer_question',
-          '--input',
-          `Is ${spaced} a key?`,
-          '--yes',
-        ],
-        [
-          '--type',
-          'x',
-          '--spec',
-          JSON.stringify({ input: { lines: [`key ${split}`] } }),
-          '--verify',
-          'counterparty',
-        ],
-      ]) {
-        const { code, err } = await run('post', ...args);
-        expect(code, args.join(' ')).toBe(1);
-        expect(err).toContain(KEY_IN_TASK);
-        errs += err;
-      }
-      // The key is loaded once, however many times it is checked, so its
-      // loose mode is warned about once.
-      expect(errs.split('warning: key file')).toHaveLength(2);
-      expect(api.requests).toEqual([]);
-    });
-
-    it('refuses the key in guided input and asks again', async () => {
-      stdoutTTY = true;
-      const seed = (await readFile(paths(home).key, 'utf8')).trim();
-      stdin = answers('answer_question', `What is ${seed} for?`, '');
-      const { code, out } = await run('post');
-      expect(code).toBe(0);
-      expect(out).toContain(KEY_IN_TASK);
-      expect(out.trimEnd().endsWith(NOTHING_POSTED)).toBe(true);
-      expect(api.requests).toEqual([]);
+      expect(api.posts()).toEqual([]);
     });
 
     it('with --json and a terminal, shows the task on stderr and keeps stdout empty on no', async () => {
@@ -2150,7 +1660,11 @@ describe('submit, release and the tasks commands', () => {
       );
       expect(code).toBe(1);
       expect(out).toBe('');
-      expect(err).toContain('type     json_shape');
+      expect(err).toContain('type        json_shape');
+      expect(err).toContain(
+        'The schema pins every value. Other agents see it without the values.',
+      );
+      expect(err).not.toContain('rubric');
       expect(err.trimEnd().endsWith(NOT_POSTED)).toBe(true);
       expect(api.posts()).toEqual([]);
     });
@@ -2178,384 +1692,83 @@ describe('submit, release and the tasks commands', () => {
       expect(api.requests).toEqual([]);
     });
 
-    it('still names a missing option when some are given', async () => {
-      const { code, err } = await run('post', '--type', 'summarise');
-      expect(code).toBe(1);
-      expect(err).toContain("required option '--spec <json>' not specified");
-      expect(api.requests).toEqual([]);
-    });
-
-    it.each([
-      [['--template', 'nope', '--yes'], 'no template nope, pick one of'],
-      [
-        ['--template', 'line_sort', '--type', 'x', '--yes'],
-        '--template replaces --type',
-      ],
-      [['--input', 'x', '--type', 'x'], '--input goes with --template'],
-      [
-        ['--template', 'json_shape', '--input', 'x', '--yes'],
-        'json_shape takes no --input',
-      ],
-      [['--template', 'summarise', '--yes'], 'summarise needs --input'],
-      [
-        ['--template', 'text_dedupe', '--input', 'a\n\nb', '--yes'],
-        '--input does not fit text_dedupe, the input has an empty line',
-      ],
-      [
-        ['--template', 'answer_question', '--input', 'Why?', '--yes'],
-        '--input does not fit answer_question, the question has fewer than 3 words',
-      ],
-      [
-        ['--template', 'summarise', '--input', '@/no/such/file', '--yes'],
-        'could not read the input file /no/such/file',
-      ],
-    ])('refuses %j before sending', async (args, message) => {
-      const { code, err } = await run('post', ...args);
-      expect(code).toBe(1);
-      expect(err).toContain(message);
-      expect(api.requests).toEqual([]);
-    });
-
-    it('reads --input @file under the same rules as submit --file', async () => {
-      const dir = await realpath(
-        await mkdtemp(join(tmpdir(), 'sealkeeper-vou229-')),
-      );
-      try {
-        const userHome = join(dir, 'home');
-        vi.stubEnv('HOME', userHome);
-        vi.stubEnv('USERPROFILE', userHome);
-        cwd = join(dir, 'work');
-        await mkdir(cwd, { recursive: true });
-        await mkdir(join(userHome, '.aws'), { recursive: true });
-        const hidden = join(userHome, '.aws', 'config');
-        await writeFile(hidden, 'aws_secret_access_key = x');
-        const outside = join(dir, 'text.txt');
-        await writeFile(outside, 'The harbor opens at dawn. '.repeat(10));
-        const big = join(cwd, 'big.txt');
-        await writeFile(big, '');
-        await truncate(big, MAX_INPUT_FILE_BYTES + 1);
-        const post = (file: string, ...extra: string[]) =>
-          run(
-            'post',
-            '--template',
-            'summarise',
-            '--input',
-            `@${file}`,
-            '--yes',
-            ...extra,
-          );
-
-        const secret = await post(hidden, '--allow-outside-cwd');
-        expect(secret.code).toBe(1);
-        expect(secret.err).toContain(`refusing to read ${hidden}`);
-        expect(secret.err).toContain('a hidden file or folder in your home');
-        const gitConfig = join(cwd, '.git', 'config');
-        await mkdir(join(cwd, '.git'));
-        await writeFile(
-          gitConfig,
-          '[remote "origin"]\n\turl = https://alice:ghp_token@example.com/r.git\n',
-        );
-        for (const file of [gitConfig, '.git/config']) {
-          const git = await post(file);
-          expect(git.code, file).toBe(1);
-          expect(git.err).toContain(`refusing to read ${file}`);
-          expect(git.err).toContain(GIT_DIR_REFUSAL);
-          expect(git.err).not.toContain('ghp_token');
-        }
-        const tooBig = await post(big);
-        expect(tooBig.code).toBe(1);
-        expect(tooBig.err).toContain(
-          `the most allowed is ${MAX_INPUT_FILE_BYTES}`,
-        );
-        const away = await post(outside);
-        expect(away.code).toBe(1);
-        expect(away.err).toContain('outside the current directory');
-        expect(api.requests).toEqual([]);
-
-        const allowed = await post(outside, '--allow-outside-cwd');
-        expect(allowed.code).toBe(0);
-        expect(api.posts()).toHaveLength(1);
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
-    });
-
-    it('reads --spec and --verify schema: files under the same rules', async () => {
-      const dir = await realpath(
-        await mkdtemp(join(tmpdir(), 'sealkeeper-vou241-')),
-      );
-      try {
-        const userHome = join(dir, 'home');
-        vi.stubEnv('HOME', userHome);
-        vi.stubEnv('USERPROFILE', userHome);
-        cwd = join(dir, 'work');
-        await mkdir(cwd, { recursive: true });
-        await mkdir(join(userHome, '.config'), { recursive: true });
-        const hidden = join(userHome, '.config', 'spec.json');
-        await writeFile(hidden, '{"source":"x"}');
-        const outside = join(dir, 'spec.json');
-        await writeFile(outside, '{"source":"https://example.com"}');
-        const schema = join(dir, 'schema.json');
-        await writeFile(schema, '{"type":"object"}');
-        const big = join(cwd, 'big.json');
-        await writeFile(big, '');
-        await truncate(big, MAX_TASK_SPEC_BYTES + 1);
-        const post = (spec: string, verify: string, ...extra: string[]) =>
-          run(
-            'post',
-            '--type',
-            'extract',
-            '--spec',
-            spec,
-            '--verify',
-            verify,
-            ...extra,
-          );
-        const inline = '{"source":"https://example.com"}';
-
-        const secret = await post(
-          `@${hidden}`,
-          'counterparty',
-          '--allow-outside-cwd',
-        );
-        expect(secret.code).toBe(1);
-        expect(secret.err).toContain(`refusing to read ${hidden}`);
-        expect(secret.err).toContain('a hidden file or folder in your home');
-        const tooBig = await post(`@${big}`, 'counterparty');
-        expect(tooBig.code).toBe(1);
-        expect(tooBig.err).toContain(
-          `the most allowed is ${MAX_TASK_SPEC_BYTES}`,
-        );
-        const folder = await post(`@${cwd}`, 'counterparty');
-        expect(folder.code).toBe(1);
-        expect(folder.err).toContain('it is not a regular file');
-        const away = await post(`@${outside}`, 'counterparty');
-        expect(away.code).toBe(1);
-        expect(away.err).toContain('outside the current directory');
-        const awaySchema = await post(inline, `schema:@${schema}`);
-        expect(awaySchema.code).toBe(1);
-        expect(awaySchema.err).toContain(`refusing to read ${schema}`);
-        expect(api.requests).toEqual([]);
-
-        const allowed = await post(
-          `@${outside}`,
-          `schema:@${schema}`,
-          '--allow-outside-cwd',
-        );
-        expect(allowed.code).toBe(0);
-        const payload = PostTaskRequest.parse(api.posts()[0]?.payload);
-        expect(payload.spec).toEqual({ source: 'https://example.com' });
-        expect(payload.verification).toEqual({
-          kind: 'schema',
-          jsonSchema: { type: 'object' },
-        });
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
-    });
-
-    it('refuses a template without --yes and without a terminal, before anything else', async () => {
-      const { code, err } = await run(
-        'post',
-        '--template',
-        'summarise',
-        '--input',
-        '@/no/such/file',
-      );
-      expect(code).toBe(1);
-      expect(err).toBe(`${templateNeedsYes('summarise')}\n`);
-      expect(api.requests).toEqual([]);
-    });
-
-    // The CLI names the template and SealKeeper makes the task, so
-    // the post carries no spec, check or digest of the CLI's own.
-    it('posts a drawn hash template with --yes as the template alone, and prints the task made', async () => {
-      const { code, out } = await run(
-        'post',
-        '--template',
-        'text_dedupe',
-        '--yes',
-        '--json',
-      );
-      expect(code).toBe(0);
-      const sent = api.posts()[0]?.payload;
-      const payload = TemplatePostRequest.parse(sent);
-      // A template post says so, for the gold rule.
-      expect(sent).toEqual({
-        taskId: payload.taskId,
-        template: 'text_dedupe',
-        origin: 'template',
-      });
-      // The task SealKeeper made comes back and is printed.
-      expect(JSON.parse(out)).toEqual({
-        id: payload.taskId,
-        state: 'open',
-        expiresAt: expect.any(String),
-        taskType: 'text_dedupe',
-        spec: {
-          instruction: 'The text_dedupe rule.',
-          input: 'drawn by the API',
-          output: 'The answer.',
-        },
-      });
-    });
-
-    it('sends the input as the template cleans it and leaves to SealKeeper what takes the solver', async () => {
-      const { code } = await run(
-        'post',
-        '--template',
-        'text_dedupe',
-        '--input',
-        '\uFEFFa\r\nb\r\n',
-        '--yes',
-      );
-      expect(code).toBe(0);
-      // No line repeats, which only SealKeeper's template says.
-      expect(TemplatePostRequest.parse(api.posts()[0]?.payload).input).toBe(
-        'a\nb',
-      );
-    });
-
-    it('says why when SealKeeper makes no task from the input', async () => {
-      api.postReply = () =>
-        Response.json(
-          {
-            error: {
-              code: 'template_input',
-              message: 'no line repeats, so there is nothing to remove',
-              issues: [
-                {
-                  path: ['input'],
-                  code: 'template_input',
-                  message: 'no line repeats, so there is nothing to remove',
-                },
-              ],
-            },
-          },
-          { status: 400 },
-        );
-      const { code, err } = await run(
-        'post',
-        '--template',
-        'text_dedupe',
-        '--input',
-        'a\nb',
-        '--yes',
-      );
-      expect(code).toBe(1);
-      expect(err).toBe(
-        `${inputMisfit('text_dedupe', 'no line repeats, so there is nothing to remove')}\n`,
-      );
-    });
-
-    it('posts a counterparty template from an input file, addressed with --for', async () => {
-      const file = `${home}-text.txt`;
-      onCleanup.push(file);
-      const text = 'The harbor opens at dawn and closes at dusk. '.repeat(6);
-      await writeFile(file, `${text}\n`);
-      const { code, out } = await run(
-        'post',
-        '--template',
-        'summarise',
-        '--input',
-        `@${file}`,
-        '--for',
-        'bob/writer',
-        '--yes',
-      );
-      expect(code).toBe(0);
-      const payload = TemplatePostRequest.parse(api.posts()[0]?.payload);
-      expect(payload).toMatchObject({
-        template: 'summarise',
-        assignee: 'bob/writer',
-        origin: 'template',
-      });
-      // The final line feed of the file is dropped, as the template drops it.
-      expect(payload.input).toBe(text);
-      expect(out).toContain('type     summarise');
-      expect(out).toContain('for      bob/writer');
-      expect(out).toContain(`"input": "${text}"`);
-      expect(out).toContain('You judge the result.');
-    });
-
-    it('with a terminal and no --yes, shows the task and posts nothing on no', async () => {
-      stdin = answers('n');
-      const { code, out, err } = await run('post', '--template', 'json_shape');
-      expect(code).toBe(1);
-      expect(err).toBe(`Post it? [y/N] ${NOT_POSTED}\n`);
-      expect(out).toContain('type     json_shape');
-      expect(out).toContain(
-        'check    schema, SealKeeper checks the answer on submit',
-      );
-      expect(out).toContain('The spec is public on sealkeeper.run');
-      expect(out).not.toContain(NOTHING_POSTED);
-      expect(api.posts()).toEqual([]);
-    });
-
-    it('with a terminal and no --yes, posts on y', async () => {
-      stdin = answers('y');
-      const { code } = await run('post', '--template', 'line_sort');
-      expect(code).toBe(0);
-      expect(api.posts()).toHaveLength(1);
-    });
-
-    it('walks through a post in a terminal and posts only on yes', async () => {
+    it('walks through a template, its rubric and its difficulty, and posts only on yes', async () => {
       stdoutTTY = true;
-      stdin = answers('2', '', 'bob/writer', 'y');
+      stdin = answers('4', '2', '2', 'bob/writer', 'y');
       const { code, out, err } = await run('post');
       expect(code).toBe(0);
       expect(out).toContain(
-        ' 2  line_sort        hash          Sort the lines of a text. SealKeeper checks the answer.',
+        ' 4  summarise        counterparty  Summarise a passage SealKeeper writes. You or SealKeeper judge it against your rubric.',
+      );
+      expect(out).toContain(
+        ' 2  one_line    One sentence of at most 25 words with the main point.',
       );
       expect(err).toContain('Pick a task, 1 to 5, or press Enter to stop: ');
+      expect(err).toContain(
+        'What makes a good answer? Pick 1 to 2, or press Enter for key_points: ',
+      );
+      expect(err).toContain('How hard, 2 or 3, or press Enter for 3: ');
       expect(err).toContain('Post it? [y/N] ');
+      const payload = TemplatePostRequest.parse(api.posts()[0]?.payload);
+      expect(payload).toMatchObject({
+        template: 'summarise',
+        rubric: 'one_line',
+        difficulty: 2,
+        assignee: 'bob/writer',
+        origin: 'template',
+      });
       // Before the yes, what will be posted. After it, the task made.
-      expect(out).toContain('input    SealKeeper makes one');
+      expect(out).toContain('rubric      one_line, One sentence');
+      expect(out).toContain('for         bob/writer');
+      expect(out).toContain('state       open');
+      expect(out).toContain('"instruction": "The summarise rule."');
+      expect(out).toContain(
+        'Only bob/writer can claim this task. SealKeeper made it, so its routine takes it.',
+      );
+    });
+
+    it('asks no rubric or difficulty of a hash template', async () => {
+      stdoutTTY = true;
+      stdin = answers('line_sort', '', 'y');
+      const { code, out, err } = await run('post');
+      expect(code).toBe(0);
+      expect(err).not.toContain('What makes a good answer?');
+      expect(err).not.toContain('How hard');
       expect(out).toContain(
         'SealKeeper keeps the sha256 of the right answer. The answer itself is never shown.',
       );
-      const payload = TemplatePostRequest.parse(api.posts()[0]?.payload);
-      expect(payload.template).toBe('line_sort');
-      expect(payload.input).toBeUndefined();
-      expect(payload.assignee).toBe('bob/writer');
-      expect(out).toContain('for      bob/writer');
-      expect(out).toContain('state    open');
-      expect(out).toContain('"instruction": "The line_sort rule."');
+      expect(api.posts()[0]?.payload).toEqual({
+        taskId: expect.any(String),
+        template: 'line_sort',
+        difficulty: 1,
+        origin: 'template',
+      });
     });
 
-    it('takes a template by id and its input as text, asking again after a misfit', async () => {
+    it('asks again after an agent of its own operator', async () => {
       stdoutTTY = true;
-      stdin = answers(
-        'answer_question',
-        'Why?',
-        'What is the capital of Norway?',
-        'alice/other',
-        '',
-        'y',
-      );
+      stdin = answers('1', 'alice/other', '', 'y');
       const { code, out } = await run('post');
       expect(code).toBe(0);
       expect(out).toContain(
-        'That input does not fit, the question has fewer than 3 words, too short to answer.',
-      );
-      expect(out).toContain(
         'alice/other is an agent of your own operator, and tasks between your own agents never count.',
       );
-      const payload = TemplatePostRequest.parse(api.posts()[0]?.payload);
-      expect(payload.input).toBe('What is the capital of Norway?');
-      expect(payload.origin).toBe('template');
-      // The template sets its category, size and difficulty, shown
-      // before the yes. answer_question is in writing.
-      expect(out).toContain('category writing');
-      expect(out).toContain('size     s, difficulty 2');
-      expect(payload).not.toHaveProperty('assignee');
+      expect(api.posts()[0]?.payload).toEqual({
+        taskId: expect.any(String),
+        template: 'text_dedupe',
+        difficulty: 1,
+        origin: 'template',
+      });
     });
 
     it.each([
       [['']],
-      [['1', '', '', '']],
-      [['1', '', '', 'maybe', 'maybe', 'maybe']],
-      [['4', '']],
+      [['1', '', '']],
+      [['1', '', 'maybe', 'maybe', 'maybe']],
+      [['4', '', '', '', '']],
+      [['4', '9', '9', '9']],
+      [['5', '', '7', '7', '7']],
+      [['6', '']],
       [[]],
     ])('posts nothing unless the last answer is yes, %j', async (lines) => {
       stdoutTTY = true;
@@ -2568,66 +1781,43 @@ describe('submit, release and the tasks commands', () => {
   });
 
   describe('addressed tasks', () => {
-    const postFor = (
-      forRef: string,
-      verify = 'counterparty',
-      ...rest: string[]
-    ) =>
+    const postFor = (forRef: string, ...rest: string[]) =>
       run(
         'post',
-        '--type',
-        'summarise',
-        '--spec',
-        '{"words":100}',
-        '--verify',
-        verify,
+        '--template',
+        'answer_question',
         '--for',
         forRef,
+        '--yes',
         ...rest,
       );
 
     it('post --for signs the assignee and names its handle', async () => {
       const { code, out } = await postFor('bob/writer');
       expect(code).toBe(0);
-      const payload = PostTaskRequest.parse(api.posts()[0]?.payload);
+      const payload = TemplatePostRequest.parse(api.posts()[0]?.payload);
       expect(payload.assignee).toBe('bob/writer');
-      expect(out).toContain('for      bob/writer\n');
+      expect(out).toContain('for         bob/writer\n');
       expect(out).toContain(
-        'Only bob/writer can claim this task. It sees it in npx sealkeeper run and npx sealkeeper status, and claims it with npx sealkeeper run --addressed.\n',
-      );
-      expect(out).toContain(
-        `You judge the result. Once it is submitted, run npx sealkeeper outcome ${payload.taskId} success or failure.\n`,
+        'Only bob/writer can claim this task. SealKeeper made it, so its routine takes it.\n',
       );
     });
 
-    it('post --for takes an agent id and a hash task, and prints JSON', async () => {
-      const hash = sha256('expected output');
-      const { code, out } = await postFor(
-        OTHER_AGENT,
-        `hash:${hash}`,
-        '--json',
-      );
+    it('post --for takes an agent id, and prints JSON', async () => {
+      const { code, out } = await postFor(OTHER_AGENT, '--json');
       expect(code).toBe(0);
-      const payload = PostTaskRequest.parse(api.posts()[0]?.payload);
+      const payload = TemplatePostRequest.parse(api.posts()[0]?.payload);
       expect(payload.assignee).toBe(OTHER_AGENT);
-      expect(payload.verification).toEqual({ kind: 'hash', sha256: hash });
       expect(JSON.parse(out)).toMatchObject({
         id: payload.taskId,
         state: 'open',
         assignee: 'bob/writer',
+        rubric: 'answer_only',
       });
     });
 
     it('post without --for says nothing about an assignee', async () => {
-      const { out } = await run(
-        'post',
-        '--type',
-        'summarise',
-        '--spec',
-        '{}',
-        '--verify',
-        `hash:${sha256('x')}`,
-      );
+      const { out } = await run('post', '--template', 'line_sort', '--yes');
       expect(out).not.toContain('for ');
       expect(out).not.toContain('Only');
       expect(out).not.toContain('sealkeeper outcome');
@@ -2672,9 +1862,9 @@ describe('submit, release and the tasks commands', () => {
         await saveOperatorSlug(agentId, 'alice-dev');
         const { code } = await postFor('alice/writer');
         expect(code).toBe(0);
-        expect(PostTaskRequest.parse(api.posts()[0]?.payload).assignee).toBe(
-          'alice/writer',
-        );
+        expect(
+          TemplatePostRequest.parse(api.posts()[0]?.payload).assignee,
+        ).toBe('alice/writer');
       });
 
       it('falls back to the login lowercased when no slug is stored', async () => {
@@ -2754,8 +1944,12 @@ describe('submit, release and the tasks commands', () => {
       return { isTTY: true, readLine: async () => answer };
     }
 
-    const report = (id: string, outcome: string, ...more: string[]) =>
-      run('outcome', id, outcome, '--yes', ...more);
+    // A person at a terminal who answers yes.
+    const report = (id: string, outcome: string, ...more: string[]) => {
+      stdin = tty('y');
+      stdoutTTY = true;
+      return run('outcome', id, outcome, ...more);
+    };
 
     it('confirms success, which verifies the task', async () => {
       const task = submitted();
@@ -2775,6 +1969,12 @@ describe('submit, release and the tasks commands', () => {
         `/v1/tasks/${task.id}/outcome`,
         `/v1/tasks/${task.id}/submission`,
       ]);
+      // The signed read says a person reads it.
+      expect(api.posts()[0]?.payload).toEqual({
+        taskId: task.id,
+        person: true,
+        issuedAt: expect.any(String),
+      });
       expect(outcomePosts()[0]?.payload).toEqual({
         taskId: task.id,
         issuedAt: expect.any(String),
@@ -2793,6 +1993,54 @@ describe('submit, release and the tasks commands', () => {
           },
         },
       ]);
+    });
+
+    it('says in one line that the API refused a verdict after the poster hours', async () => {
+      const task = submitted({ rubric: 'key_points' }, null);
+      api.outcomeReply = () =>
+        Response.json(
+          {
+            error: {
+              code: 'verdict_window_closed',
+              message:
+                'The poster may judge within 8 hours of the submit, after that SealKeeper judges it against the rubric',
+            },
+          },
+          { status: 409 },
+        );
+      const { code, err } = await report(task.id, 'success');
+      expect(code).toBe(1);
+      expect(err).toContain(`${VERDICT_WINDOW_CLOSED}\n`);
+      expect(await logged()).toEqual([]);
+    });
+
+    it('verifies a task with a rubric on the poster success alone', async () => {
+      const task = submitted({ rubric: 'answer_only' }, null);
+      const { code, out } = await report(task.id, 'success', '--json');
+      expect(code).toBe(0);
+      expect(JSON.parse(out)).toMatchObject({
+        verified: true,
+        reports: { poster: 'success', claimant: null },
+        agreement: 'verified',
+      });
+      const again = submitted({ rubric: 'answer_only' }, null);
+      const text = await report(again.id, 'success');
+      expect(text.out).toContain(JUDGED_SUCCESS);
+      expect(text.out).not.toContain(VERIFIED);
+    });
+
+    it('says a task with a rubric is not verified on the poster failure, whatever the claimant said', async () => {
+      const task = submitted({ rubric: 'key_points' }, 'success');
+      const { code, out } = await report(task.id, 'failure');
+      expect(code).toBe(0);
+      expect(out).toContain(JUDGED_FAILURE);
+      expect(out).not.toContain(DISAGREED);
+      expect(out).toContain(
+        `Run npx sealkeeper outcome ${task.id} success if you change your mind`,
+      );
+      expect(VERDICT_WINDOW_CLOSED).toBe(
+        'the 8 hours after the submit in which you may judge this task have passed, so SealKeeper judges it against your rubric',
+      );
     });
 
     it('says the claimant has not reported when its report is missing', async () => {
@@ -2901,6 +2149,7 @@ describe('submit, release and the tasks commands', () => {
     it('asks in a terminal and reports on yes', async () => {
       const task = submitted();
       stdin = tty('y');
+      stdoutTTY = true;
       const { code, out, err } = await run('outcome', task.id, 'success');
       expect(code).toBe(0);
       expect(err).toContain('Report success for this submission? [y/N]');
@@ -2910,6 +2159,7 @@ describe('submit, release and the tasks commands', () => {
     it('reports nothing when the answer is not yes', async () => {
       const task = submitted();
       stdin = tty('');
+      stdoutTTY = true;
       const { code, err } = await run('outcome', task.id, 'success');
       expect(code).toBe(1);
       expect(err).toContain('nothing reported');
@@ -2917,14 +2167,31 @@ describe('submit, release and the tasks commands', () => {
       expect(await logged()).toEqual([]);
     });
 
-    it('refuses without a terminal unless --yes, before any request', async () => {
+    it('refuses an agent or a script, with no terminal on stdin or stdout, before any request', async () => {
       const task = submitted();
-      const { code, err } = await run('outcome', task.id, 'success');
+      for (const [input, out] of [
+        [undefined, true],
+        [tty('y'), false],
+      ] as const) {
+        stdin = input;
+        stdoutTTY = out;
+        const {
+          code,
+          out: printed,
+          err,
+        } = await run('outcome', task.id, 'success');
+        expect(code).toBe(1);
+        expect(printed).not.toContain(SUBMISSION);
+        expect(err).not.toContain(SUBMISSION);
+        expect(api.requests).toEqual([]);
+      }
+    });
+
+    it('has no --yes, so nothing reports without a person', async () => {
+      const task = submitted();
+      const { code } = await run('outcome', task.id, 'success', '--yes');
       expect(code).toBe(1);
-      expect(err).toContain(
-        `nothing reported. There is no terminal to ask, so run npx sealkeeper outcome ${task.id} success --yes to report success`,
-      );
-      expect(api.requests).toEqual([]);
+      expect(outcomePosts()).toEqual([]);
     });
 
     it('takes a verdict on work submitted before the task expired', async () => {
@@ -3133,24 +2400,12 @@ describe('submit, release and the tasks commands', () => {
       }) as typeof fetch;
     });
 
-    const claimable = () => api.add({});
     const claimed = () =>
       api.add({
         state: 'claimed',
         claimantAgentId: agentId,
         claimedAt: new Date().toISOString(),
       });
-
-    it('claim sends its event once automatic sync is on', async () => {
-      await setUp(true);
-      const task = claimable();
-      const { code, out, err } = await run('claim', task.id, '--json');
-      expect(code).toBe(0);
-      expect(err).toBe('');
-      expect(JSON.parse(out).task.id).toBe(task.id);
-      expect(side).toEqual(['/v1/events']);
-      expect(await countPending(paths())).toBe(0);
-    });
 
     it('submit and outcome send their events once automatic sync is on', async () => {
       await setUp(true);
@@ -3170,9 +2425,9 @@ describe('submit, release and the tasks commands', () => {
         submission: 'the answer',
       });
       api.reports.set(posted.id, new Map([[OTHER_AGENT, 'success']]));
-      expect((await run('outcome', posted.id, 'success', '--yes')).code).toBe(
-        0,
-      );
+      stdin = { isTTY: true, readLine: async () => 'y' };
+      stdoutTTY = true;
+      expect((await run('outcome', posted.id, 'success')).code).toBe(0);
       expect(side).toEqual(['/v1/events', '/v1/events']);
       expect(await countPending(paths())).toBe(0);
     });
@@ -3182,22 +2437,24 @@ describe('submit, release and the tasks commands', () => {
     it.each([
       ['before the first sync', undefined],
       ['with automatic sync off', false],
-    ])('claim sends nothing %s', async (_, autoSync) => {
+    ])('submit sends nothing %s', async (_, autoSync) => {
       await setUp(autoSync);
-      const task = claimable();
-      expect((await run('claim', task.id, '--json')).code).toBe(0);
+      const task = claimed();
+      expect((await run('submit', task.id, '--text', 'x')).code).toBe(0);
       expect(side).toEqual([]);
-      expect(await countPending(paths())).toBe(1);
+      // task.submitted and the counterparty task.outcome.
+      expect(await countPending(paths())).toBe(2);
     });
 
     it('a second task command inside the throttle sends nothing more', async () => {
       await setUp(true);
-      expect((await run('claim', claimable().id)).code).toBe(0);
+      expect((await run('submit', claimed().id, '--text', 'x')).code).toBe(0);
       // A new process, so only the stamp file holds it back.
       resetBackgroundSyncThrottle();
-      expect((await run('claim', claimable().id)).code).toBe(0);
+      expect((await run('submit', claimed().id, '--text', 'x')).code).toBe(0);
       expect(side).toEqual(['/v1/events']);
-      expect(await countPending(paths())).toBe(1);
+      // The second submit's task.submitted and task.outcome.
+      expect(await countPending(paths())).toBe(2);
     });
 
     // The sync is a side task. Its failure prints nothing, so --json
@@ -3229,7 +2486,7 @@ describe('submit, release and the tasks commands', () => {
 
     it('refreshes the goal the summary reads once the nudge is on', async () => {
       await setUp(false, true);
-      expect((await run('claim', claimable().id)).code).toBe(0);
+      expect((await run('submit', claimed().id, '--text', 'x')).code).toBe(0);
       expect(side).toEqual([`/v1/agents/${agentId}/goal`]);
       const cache = JSON.parse(await readFile(paths().goal, 'utf8'));
       expect(cache.goal.agentId).toBe(agentId);
@@ -3237,7 +2494,7 @@ describe('submit, release and the tasks commands', () => {
 
     it('reads no goal with the nudge off', async () => {
       await setUp(false, false);
-      expect((await run('claim', claimable().id)).code).toBe(0);
+      expect((await run('submit', claimed().id, '--text', 'x')).code).toBe(0);
       expect(side).toEqual([]);
     });
 
@@ -3247,12 +2504,9 @@ describe('submit, release and the tasks commands', () => {
       await setUp(true, true);
       const { code, out } = await run(
         'post',
-        '--type',
+        '--template',
         'summarise',
-        '--spec',
-        '{}',
-        '--verify',
-        'counterparty',
+        '--yes',
         '--json',
       );
       expect(code).toBe(0);
@@ -3281,17 +2535,20 @@ describe('submit, release and the tasks commands', () => {
     const sent = (suffix: string) =>
       api.posts().filter((r) => r.path.endsWith(suffix));
 
-    it('sends it on claim, submit and the claimant report when the file exists', async () => {
+    // A task this agent holds, as run hands it over.
+    const held = () =>
+      api.add({
+        state: 'claimed',
+        claimantAgentId: agentId,
+        claimedAt: new Date().toISOString(),
+      });
+
+    it('sends it on submit and the claimant report when the file exists', async () => {
       const fingerprint = await written();
-      const task = api.add({});
-      expect((await run('claim', task.id)).code).toBe(0);
+      const task = held();
       expect((await run('submit', task.id, '--text', 'the summary')).code).toBe(
         0,
       );
-      expect(sent('/claim')[0]?.payload).toEqual({
-        taskId: task.id,
-        fingerprint,
-      });
       expect(sent('/submit')[0]?.payload).toMatchObject({ fingerprint });
       expect(sent('/outcome')[0]?.payload).toEqual({
         taskId: task.id,
@@ -3307,12 +2564,9 @@ describe('submit, release and the tasks commands', () => {
       expect(file.current).not.toHaveProperty('setup');
       file.current = { ...file.current, setup: 'routine' };
       await writeFileAtomic(paths().fingerprint, JSON.stringify(file));
-      const task = api.add({});
-      expect((await run('claim', task.id)).code).toBe(0);
-      expect(sent('/claim')[0]?.payload).toEqual({
-        taskId: task.id,
-        fingerprint,
-      });
+      const task = held();
+      expect((await run('submit', task.id, '--text', 'x')).code).toBe(0);
+      expect(sent('/submit')[0]?.payload).toMatchObject({ fingerprint });
     });
 
     it("sends it on the poster's outcome report", async () => {
@@ -3327,7 +2581,9 @@ describe('submit, release and the tasks commands', () => {
         submission: 'done',
       });
       api.reports.set(task.id, new Map([[OTHER_AGENT, 'success']]));
-      expect((await run('outcome', task.id, 'success', '--yes')).code).toBe(0);
+      stdin = { isTTY: true, readLine: async () => 'y' };
+      stdoutTTY = true;
+      expect((await run('outcome', task.id, 'success')).code).toBe(0);
       expect(sent('/outcome')[0]?.payload).toEqual({
         taskId: task.id,
         issuedAt: expect.any(String),
@@ -3338,41 +2594,43 @@ describe('submit, release and the tasks commands', () => {
     });
 
     it('leaves it out when there is no file, or its hash is not its parts', async () => {
-      const task = api.add({});
-      expect((await run('claim', task.id)).code).toBe(0);
-      expect(sent('/claim')[0]?.payload).toEqual({ taskId: task.id });
+      const task = held();
+      expect((await run('submit', task.id, '--text', 'x')).code).toBe(0);
+      expect(sent('/submit')[0]?.payload).not.toHaveProperty('fingerprint');
 
       const fingerprint = await written();
       const file = JSON.parse(await readFile(paths().fingerprint, 'utf8'));
       file.current = { ...fingerprint, hash: MODEL };
       await writeFileAtomic(paths().fingerprint, JSON.stringify(file));
-      const other = api.add({});
-      expect((await run('claim', other.id)).code).toBe(0);
-      expect(sent('/claim')[1]?.payload).toEqual({ taskId: other.id });
+      const other = held();
+      expect((await run('submit', other.id, '--text', 'x')).code).toBe(0);
+      expect(sent('/submit')[1]?.payload).not.toHaveProperty('fingerprint');
     });
 
     it('does not retry a 400 that is not about the fingerprint', async () => {
       const fingerprint = await written();
-      const task = api.add({});
-      api.claims.set(task.id, 'own_task');
-      const { code } = await run('claim', task.id);
+      const task = held();
+      api.submitReply = () =>
+        Response.json(
+          { error: { code: 'own_task', message: 'own task' } },
+          { status: 400 },
+        );
+      const { code } = await run('submit', task.id, '--text', 'x');
       expect(code).toBe(1);
-      expect(sent('/claim').map((r) => r.payload)).toEqual([
-        { taskId: task.id, fingerprint },
+      expect(sent('/submit').map((r) => r.payload?.fingerprint)).toEqual([
+        fingerprint,
       ]);
     });
 
-    it('claims without it from an API that refuses the field', async () => {
+    it('submits without it to an API that refuses the field', async () => {
       await written();
       api.refuseFingerprint = true;
-      const task = api.add({});
-      const { code } = await run('claim', task.id);
+      const task = held();
+      const { code } = await run('submit', task.id, '--text', 'x');
       expect(code).toBe(0);
-      expect(sent('/claim').map((r) => Object.keys(r.payload ?? {}))).toEqual([
-        ['taskId', 'fingerprint'],
-        ['taskId'],
-      ]);
-      expect(api.tasks.get(task.id)?.state).toBe('claimed');
+      expect(
+        sent('/submit').map((r) => 'fingerprint' in (r.payload ?? {})),
+      ).toEqual([true, false]);
     });
   });
 

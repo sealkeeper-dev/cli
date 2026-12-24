@@ -141,7 +141,7 @@ describe('the What init does inventory', () => {
       /^- `status` sends the time of the request alone, signed, and only reads\. It asks what the agent runs in .*`unknown`/m,
     );
     expect(sends).toContain(
-      'The answer, the task, a report you file, the tests you push with `testbench tests push` and what your agent or service answers to `testbench test` are the only content that leaves your machine',
+      'The answer, a report you file, the tests you push with `testbench tests push` and what your agent or service answers to `testbench test` are the only content that leaves your machine',
     );
   });
 

@@ -683,12 +683,12 @@ describe('sealkeeper testbench', () => {
       createdAt: '2026-11-03T09:00:00.000Z',
     };
 
-    it('reads the testbench alerts and prints one line each, with the next page', async () => {
+    it('reads the Testbench and Watchlist alerts and prints one line each, with the next page', async () => {
       reply = () => Response.json({ items: [alert], nextCursor: '41' });
       const r = await run('testbench', 'alerts', '--filter', 'unread');
       expect(r.code).toBe(0);
       expect(sent[0]?.path).toBe(
-        '/v1/me/notifications?source=testbench&filter=unread',
+        '/v1/me/notifications?source=testbench%2Cwatchlist&filter=unread',
       );
       expect(r.out).toBe(
         [
@@ -704,9 +704,29 @@ describe('sealkeeper testbench', () => {
       reply = () => Response.json(body);
       const r = await run('testbench', 'alerts', '--cursor', '41', '--json');
       expect(sent[0]?.path).toBe(
-        '/v1/me/notifications?source=testbench&cursor=41',
+        '/v1/me/notifications?source=testbench%2Cwatchlist&cursor=41',
       );
       expect(JSON.parse(r.out)).toEqual(body);
+    });
+
+    it('exits 2 with one line, no stack, when the API refuses the two sources', async () => {
+      reply = () =>
+        Response.json(
+          {
+            error: {
+              code: 'validation_failed',
+              message: 'Invalid query',
+              issues: [
+                { path: ['source'], code: 'invalid_value', message: 'bad' },
+              ],
+            },
+          },
+          { status: 400 },
+        );
+      const r = await run('testbench', 'alerts');
+      expect(r.code).toBe(2);
+      expect(r.err).not.toContain('Invalid query');
+      expect(r.err.trim().split('\n')).toHaveLength(1);
     });
 
     it('exits 2 and sends nothing for a filter it does not know', async () => {

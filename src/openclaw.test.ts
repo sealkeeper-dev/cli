@@ -158,7 +158,7 @@ describe('openclaw adapter', () => {
       expect(result).toEqual({
         appendSystemContext: [
           'SealKeeper. Level bronze, 0 of 25 confirmed tasks to silver.',
-          '3 outcomes to report.',
+          '3 outcomes to report in your own terminal.',
           '`npx sealkeeper run --json` works on this. Run it only when the user asks for it or agrees.',
           '',
           // OpenClaw has no slash commands, so the skill comes with it.

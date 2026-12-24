@@ -113,30 +113,9 @@ export function agentHandle(
   return agent.handle ?? `${slugOrLogin(agent.operator)}/${agent.name}`;
 }
 
-// The slug of the agent's operator, to name it, as in routine skip lines.
-// operator.slug, else the first half of the handle, else the login lowercased.
-// The routine allowlist never matches on this, since the last fallback is a
-// login, see isAllowed.
-export function operatorSlugOf(
-  agent: Pick<AgentResponse, 'handle' | 'operator'>,
-): string {
-  if (agent.operator.slug !== undefined) return agent.operator.slug;
-  const first = agent.handle?.split('/')[0];
-  return first !== undefined && OperatorSlug.safeParse(first).success
-    ? first
-    : slugOrLogin(agent.operator);
-}
-
 // The parse refuses an operator with neither.
 const slugOrLogin = (operator: AgentResponse['operator']): string =>
   operator.slug ?? operator.login?.toLowerCase() ?? '';
-
-// True for an agent SealKeeper runs itself, such as the seed agent.
-export function runBySealKeeper(
-  agent: Pick<AgentResponse, 'operatedBySealKeeper'>,
-): boolean {
-  return agent.operatedBySealKeeper ?? false;
-}
 
 export const EventsBatchResponse = z.object({
   accepted: Count,
@@ -174,6 +153,10 @@ export const TaskResponse = z.object({
   // Set when the claimant's success report verified the task after the poster's
   // response time lapsed. When absent a verified task reads as verified alone.
   posterLapsedAt: Timestamp.nullable().optional(),
+  // The rubric the poster picked, which the poster's person or SealKeeper
+  // judges the answer against. Null or absent for a task without one. Any
+  // string, so a rubric added later never fails the parse of a whole page.
+  rubric: z.string().nullable().optional(),
   submission: z.string().optional(),
   // True when the seed agent posted the task. When absent it is unknown, so a
   // routine run looks the poster up.
@@ -1004,8 +987,7 @@ export type DuelAnswerResponse = z.infer<typeof DuelAnswerResponse>;
 // POST /v1/agents/:id/routine/next, RoutineAnswer in @sealkeeper/schema, the
 // core answer plus routine, the one action of the step. Loose, so an action, a
 // reason or a field added later never fails the parse. taskId reads as null
-// when none is sent. A judge the CLI cannot read is null, and then no verdict
-// goes back.
+// when none is sent.
 export const RoutineAnswerResponse = z.looseObject({
   ...CoreAnswerResponse.shape,
   routine: z.looseObject({
@@ -1013,19 +995,9 @@ export const RoutineAnswerResponse = z.looseObject({
     action: z.string(),
     taskId: z.uuid().nullable().optional().catch(null),
     reason: z.string().nullable(),
-    judge: z
-      .looseObject({
-        taskId: z.uuid(),
-        type: z.string(),
-        spec: z.record(z.string(), z.unknown()),
-        submission: z.string(),
-      })
-      .nullable()
-      .catch(null),
     used: z.looseObject({
       claims: Count,
       networkClaims: Count,
-      confirms: Count,
       posts: Count,
     }),
   }),

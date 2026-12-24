@@ -70,7 +70,7 @@ describe('mastra sealKeeperContext', () => {
     expect(await sealKeeperContext()).toBe(
       [
         'SealKeeper. Level none, 13 of 25 verified tasks to bronze.',
-        '1 task addressed to you.',
+        '1 task addressed to you, which only the routine takes.',
         '`npx sealkeeper run --json` works on this. Run it only when the user asks for it or agrees.',
         '',
         // Mastra has no slash commands, so the skill comes with it, without

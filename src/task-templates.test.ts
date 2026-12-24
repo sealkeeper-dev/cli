@@ -1,7 +1,12 @@
 // Copyright 2026 The SealKeeper Authors. Licensed under the Apache License, Version 2.0.
 import { TASK_TEMPLATES } from '@sealkeeper/schema';
 import { describe, expect, it } from 'vitest';
-import { TEMPLATES, templateById } from './task-templates.js';
+import {
+  TEMPLATE_CATEGORIES,
+  TEMPLATE_DIFFICULTIES,
+  TEMPLATES,
+  templateById,
+} from './task-templates.js';
 
 // SealKeeper makes a template's task when the post names it, so
 // what this CLI holds of a template is its public part and the words the
@@ -17,17 +22,19 @@ describe('task templates', () => {
   });
 
   it('offers every public template in its order, with its fields', () => {
-    expect(TEMPLATES.map(({ about: _, inputHint: __, ...t }) => t)).toEqual(
-      TASK_TEMPLATES,
-    );
+    expect(TEMPLATES.map(({ about: _, ...t }) => t)).toEqual(TASK_TEMPLATES);
   });
 
-  it('says what each task asks, and what input a template takes', () => {
+  it('says what each task asks in one line', () => {
     for (const t of TEMPLATES) {
       expect(t.about, t.id).toMatch(/\.$/);
       expect(t.about, t.id).not.toContain('\n');
-      expect(t.inputHint === undefined, t.id).toBe(t.input === 'none');
     }
+  });
+
+  it('offers the categories and difficulties the templates take, once each', () => {
+    expect(TEMPLATE_CATEGORIES).toEqual(['data', 'writing']);
+    expect(TEMPLATE_DIFFICULTIES).toEqual([1, 2, 3]);
   });
 
   it('holds no generator', () => {

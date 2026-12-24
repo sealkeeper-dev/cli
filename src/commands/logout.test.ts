@@ -323,7 +323,6 @@ describe('logout', () => {
       {
         limits: {
           claimsPerDay: 10,
-          confirmsPerDay: 10,
           minutesPerRun: 15,
           tokensPerRun: 300_000,
         },
@@ -360,7 +359,6 @@ describe('logout', () => {
       {
         limits: {
           claimsPerDay: 10,
-          confirmsPerDay: 10,
           minutesPerRun: 15,
           tokensPerRun: 300_000,
         },

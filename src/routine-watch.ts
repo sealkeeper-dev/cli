@@ -82,7 +82,6 @@ export function eventLine(e: RoutineEntry): string | null {
       if (e.action === 'task') {
         return e.taskKind === undefined ? null : `Solving ${e.taskType}`;
       }
-      if (e.action === 'judge') return `Judging ${e.taskType ?? 'a task'}`;
       return e.label ?? null;
     case 'submit': {
       const type = e.taskType ?? 'a task';
@@ -93,8 +92,6 @@ export function eventLine(e: RoutineEntry): string | null {
     }
     case 'submit_failed':
       return `Submit failed ${e.taskType ?? 'a task'}, ${e.reason}`;
-    case 'confirm':
-      return `${e.outcome === 'failure' ? 'Reported failure for' : 'Confirmed'} ${e.taskType ?? 'a task'}`;
     case 'unanswered':
       return `No answer for ${e.taskType ?? 'a task'}, ${e.reason}${e.released ? ', released' : ''}`;
     default:

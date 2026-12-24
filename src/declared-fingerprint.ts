@@ -6,7 +6,7 @@ import { currentFingerprint, type RoutineSource } from './fingerprint.js';
 
 // The fingerprint a request declares, the one last written to fingerprint.json,
 // or to fingerprint-routine.json for a routine run on Claude Code or OpenClaw,
-// which passes its own source as routine. claim, submit, outcome, run, duel,
+// which passes its own source as routine. submit, outcome, run, duel,
 // challenge and each routine step carry it inside their signed payload
 // (sendWithFingerprint in tasks.ts), and sync as its own signed JWS beside the
 // envelopes.

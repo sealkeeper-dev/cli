@@ -54,7 +54,7 @@ describe('what-is-shared names every request that carries the fingerprint', () =
   it('finds the senders in the code', () => {
     // A floor, so a broken scan cannot pass by finding nothing.
     expect(fingerprintSenders()).toEqual(
-      expect.arrayContaining(['claim', 'routine-run', 'submit', 'sync']),
+      expect.arrayContaining(['routine-run', 'run', 'submit', 'sync']),
     );
   });
 

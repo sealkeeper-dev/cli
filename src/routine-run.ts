@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { RoutineNextRequest, type TaskOutcome } from '@sealkeeper/schema';
+import { RoutineNextRequest } from '@sealkeeper/schema';
 import { clampMs } from './adapter-core.js';
 import {
   type ApiClient,
@@ -58,14 +58,7 @@ import type {
   AgentRuntime,
   RoutineRuntimeName,
 } from './routine-agent.js';
-import {
-  answerOf,
-  judgePrompt,
-  type RoutineJudgeItem,
-  type RoutineTask,
-  taskPrompt,
-  verdictOf,
-} from './routine-prompt.js';
+import { answerOf, type RoutineTask, taskPrompt } from './routine-prompt.js';
 import { durationText } from './sync.js';
 import { recordClaims, sendWithFingerprint } from './tasks.js';
 
@@ -161,12 +154,10 @@ type StopFor = NonNullable<AgentResult['stoppedFor']>;
  * one unless a watcher chose it.
  *
  * The loop. Ask the routine route for the next step with the run id, the
- * limits, the allowlist, the game choice and the verdict of the step before, if
- * any. Log the step. done ends the run. task puts the task to the agent and
+ * limits, the allowlist and the game choice. Log the step. done ends the run. task puts the task to the agent and
  * submits the text it answers through the submit path, and gives a task it
  * could not answer back through the release path, unless it is a duel or
- * challenge task, which has no release. judge puts the submission to the agent
- * and keeps its verdict for the next call. Every other action is something the
+ * challenge task, which has no release. Every other action is something the
  * API did. The wall clock, the token cap and the caller's signal are checked
  * before each call, and the agent gets what is left of both limits. An abort
  * stops the run the way a limit does, and also ends a wait for the API at once
@@ -460,20 +451,16 @@ export async function routineRun(
     workDir: string,
   ): Promise<void> {
     let step = 0;
-    let verdict: { taskId: string; outcome: TaskOutcome; type: string } | null =
-      null;
     let worked = false;
     for (;;) {
-      // A verdict still held at a limit goes with one more call, so the
-      // agent's judgement is never dropped. That call only delivers it.
       const over = overLimit();
-      if (over !== null && verdict === null) {
+      if (over !== null) {
         await stop(over);
         return;
       }
       let answer: RoutineAnswerResponse | null;
       try {
-        answer = await askStep(session, step, verdict);
+        answer = await askStep(session, step);
       } catch (error) {
         if (!(error instanceof ApiError)) throw error;
         if (askedLater(error)) {
@@ -492,19 +479,6 @@ export async function routineRun(
         await stop('caller');
         return;
       }
-      if (verdict !== null) {
-        await appendRoutine(
-          {
-            kind: 'confirm',
-            runId,
-            taskId: verdict.taskId,
-            taskType: verdict.type,
-            outcome: verdict.outcome,
-          },
-          p,
-        );
-        verdict = null;
-      }
       const r = answer.routine;
       const task = r.action === 'task' ? answer.tasks[0] : undefined;
       await appendRoutine(
@@ -517,7 +491,6 @@ export async function routineRun(
           ...(task
             ? { taskId: task.id, taskType: task.type, taskKind: task.kind }
             : {}),
-          ...(r.judge ? { taskType: r.judge.type } : {}),
           ...(answer.next.length > 0
             ? { label: answer.next.map((a) => a.label).join(' ') }
             : {}),
@@ -531,26 +504,10 @@ export async function routineRun(
         );
         return;
       }
-      if (over !== null) {
-        // A task this last call handed over goes back, unless it is a game
-        // task, which a later run is handed again.
-        if (task !== undefined) {
-          await recordClaims(answer, routineSource);
-          await giveUp(session, task, 'the run stopped before an answer');
-        }
-        await stop(over);
-        return;
-      }
       worked = true;
       if (task !== undefined) {
         await recordClaims(answer, routineSource);
         if ((await solve(session, task)) === 'stop') return;
-      } else if (r.action === 'judge' && r.judge !== null) {
-        const outcome = await judge(r.judge);
-        if (outcome === 'stop') return;
-        if (outcome !== null) {
-          verdict = { taskId: r.judge.taskId, outcome, type: r.judge.type };
-        }
       }
       step = r.step + 1;
     }
@@ -561,7 +518,6 @@ export async function routineRun(
     async function askStep(
       s: LiveSession,
       n: number,
-      v: { taskId: string; outcome: TaskOutcome } | null,
     ): Promise<RoutineAnswerResponse | null> {
       await refreshFingerprintOnChange({ paths: p, routine: routineSource });
       for (let tries = 1; ; tries++) {
@@ -572,14 +528,10 @@ export async function routineRun(
             limits: {
               claimsPerDay: routine.limits.claimsPerDay,
               networkClaimsPerDay: routine.limits.networkClaimsPerDay,
-              confirmsPerDay: routine.limits.confirmsPerDay,
               postsPerDay: routine.limits.postsPerDay,
             },
             allow: routineAllow(routine),
             game: routine.game,
-            ...(v === null
-              ? {}
-              : { verdict: { taskId: v.taskId, outcome: v.outcome } }),
             issuedAt: new Date().toISOString(),
           });
           return await sendWithFingerprint(
@@ -866,30 +818,6 @@ export async function routineRun(
         },
         p,
       );
-    }
-
-    // A submission to judge. The verdict, or null when the agent could not
-    // tell, and then a person judges it.
-    async function judge(
-      item: RoutineJudgeItem,
-    ): Promise<TaskOutcome | null | 'stop'> {
-      const result = await ask(judgePrompt(item));
-      if (result === 'stop') return 'stop';
-      const outcome = verdictOf(result.text);
-      if (outcome === null) {
-        await appendRoutine(
-          {
-            kind: 'unanswered',
-            runId,
-            taskId: item.taskId,
-            taskType: item.type,
-            reason: 'the agent could not tell, a person judges it',
-            released: false,
-          },
-          p,
-        );
-      }
-      return outcome;
     }
   }
 }

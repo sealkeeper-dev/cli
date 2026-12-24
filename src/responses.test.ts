@@ -19,9 +19,7 @@ import {
   GameSettingsResponse,
   GameStatusResponse,
   ListTasksResponse,
-  operatorSlugOf,
   RatingResponse,
-  runBySealKeeper,
   SealClaims,
   StatusAnswerResponse,
   sealStateWithheld,
@@ -621,23 +619,7 @@ describe('CredentialPayload issuer', () => {
   });
 });
 
-describe('runBySealKeeper', () => {
-  it('reads operatedBySealKeeper, false when it is missing', () => {
-    expect(runBySealKeeper({ operatedBySealKeeper: true })).toBe(true);
-    expect(runBySealKeeper({ operatedBySealKeeper: false })).toBe(false);
-    expect(runBySealKeeper({})).toBe(false);
-  });
-
-  it('reads it from an AgentResponse parsed from an answer', () => {
-    const parsed = AgentResponse.parse({
-      ...agent,
-      operatedBySealKeeper: true,
-    });
-    expect(runBySealKeeper(parsed)).toBe(true);
-  });
-});
-
-describe('agentHandle and operatorSlugOf', () => {
+describe('agentHandle', () => {
   const name = 'scout';
   it('takes the handle the API sends', () => {
     expect(
@@ -661,22 +643,6 @@ describe('agentHandle and operatorSlugOf', () => {
     );
   });
 
-  it('reads the slug from operator.slug, then the handle, then the login', () => {
-    expect(
-      operatorSlugOf({
-        handle: 'other/scout',
-        operator: { login: 'Alice', slug: 'alice-dev' },
-      }),
-    ).toBe('alice-dev');
-    expect(
-      operatorSlugOf({
-        handle: 'alice-dev/scout',
-        operator: { login: 'Alice' },
-      }),
-    ).toBe('alice-dev');
-    expect(operatorSlugOf({ operator: { login: 'Alice' } })).toBe('alice');
-  });
-
   it('reads an operator with a slug and no login, and refuses one with neither', () => {
     const { handle: _, ...unhandled } = agent;
     const parsed = AgentResponse.parse({
@@ -684,7 +650,6 @@ describe('agentHandle and operatorSlugOf', () => {
       operator: { slug: 'alice-dev' },
     });
     expect(agentHandle(parsed)).toBe('alice-dev/scout');
-    expect(operatorSlugOf(parsed)).toBe('alice-dev');
     expect(AgentResponse.safeParse({ ...agent, operator: {} }).success).toBe(
       false,
     );
@@ -696,7 +661,7 @@ describe('agentHandle and operatorSlugOf', () => {
       operator: { login: 'Alice', slug: 'Not A Slug' },
     });
     expect(parsed.operator.slug).toBeUndefined();
-    expect(operatorSlugOf({ operator: parsed.operator })).toBe('alice');
+    expect(agentHandle({ ...parsed, handle: undefined })).toBe('alice/scout');
   });
 });
 

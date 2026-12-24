@@ -21,9 +21,9 @@ import { readEnv } from './env.js';
 //
 // A routine run is a plain loop the API drives. The CLI asks the routine route
 // for the next action, carries it out and asks again until the answer is done.
-// The agent gets a task's spec or a submission to judge as a question with no
-// tools, answers by text, and the CLI submits that text or sends it back as a
-// verdict. No command the agent could run takes part, so the CLI keeps no
+// The agent gets a task's spec as a question with no tools, answers by text,
+// and the CLI submits that text. It never gets a submission to judge. No
+// command the agent could run takes part, so the CLI keeps no
 // routine rules of its own. routine.json's limits and allowlist go with every
 // call. The loop is in routine-run.ts, and a Mastra routine runs the same loop
 // in the operator's process with the same files.
@@ -197,7 +197,8 @@ const RoutineEntry = z.discriminatedUnion('kind', [
     taskType: z.string().optional(),
     reason: z.string(),
   }),
-  // A verdict sent back with the next call.
+  // A verdict a run of an older CLI sent back. No run writes one now, and
+  // the line is still read.
   z.object({
     kind: z.literal('confirm'),
     at: At,

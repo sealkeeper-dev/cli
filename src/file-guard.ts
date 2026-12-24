@@ -6,10 +6,9 @@ import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { sealkeeperRoot } from './config.js';
 import { insideHome } from './key-guard.js';
 
-// Which files submit --file, post --input @file and report --file may read.
-// What they read leaves the machine as a submission, a spec or a report's
-// evidence, and the path may come from an agent that a task spec told what
-// to do.
+// Which files submit --file and report --file may read. What they read
+// leaves the machine as a submission or a report's evidence, and the path
+// may come from an agent that a task spec told what to do.
 //
 // Every path is resolved with realpath first, so a symlink is judged by where
 // it points, and a symlink out of the answers folder is refused like the file

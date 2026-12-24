@@ -238,7 +238,6 @@ export type ApiClient = {
   ): Promise<ListTasksPage>;
   getTask(taskId: string): Promise<TaskResponse>;
   postTask(envelope: string): Promise<TaskResponse>;
-  claimTask(taskId: string, envelope: string): Promise<TaskResponse>;
   submitTask(taskId: string, envelope: string): Promise<TaskResponse>;
   // POST /v1/tasks/:id/release, signed by the claimant.
   releaseTask(taskId: string, envelope: string): Promise<TaskResponse>;
@@ -498,8 +497,6 @@ export function createApiClient(options: {
     getTask: (taskId) => taskCall(taskPath(taskId), [200]),
     // 201 for a new task, 200 when a retried post returns the existing one.
     postTask: (envelope) => taskCall('/v1/tasks', [200, 201], envelope),
-    claimTask: (taskId, envelope) =>
-      taskCall(taskPath(taskId, '/claim'), [200], envelope),
     submitTask: (taskId, envelope) =>
       taskCall(taskPath(taskId, '/submit'), [200], envelope),
     releaseTask: (taskId, envelope) =>

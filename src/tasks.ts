@@ -30,7 +30,7 @@ import { keepNudgeFresh } from './nudge.js';
 import { stderr, stdout } from './output.js';
 import type { CoreAnswerResponse, TaskResponse } from './responses.js';
 
-// What run, submit, release, claim, post and outcome share. fetch is
+// What run, submit, release, post and outcome share. fetch is
 // injectable so tests can stand in for the API. isTTY says whether stdout
 // is a terminal, which run reads to tell a person from an agent.
 // claudeDir and cwd say where run looks for the Claude Code hooks.
@@ -118,7 +118,7 @@ export async function afterTaskWork(
   ]);
 }
 
-// Signs and sends a claim, submit, outcome or routine step request with the
+// Signs and sends a run, submit, outcome or routine step request with the
 // declared fingerprint, and once more without it when the API refuses the
 // field, so a fingerprint never costs the request. request is the payload its
 // schema already parsed, purpose the route it is for. p is the home whose
@@ -178,13 +178,8 @@ export const isGameTask = (task: Pick<TaskResponse, 'origin'>): boolean =>
 // The kinds a handed over task of a duel or a challenge has, its origin.
 const GAME_KINDS: ReadonlySet<string> = new Set(GAME_TASK_ORIGINS);
 
-// What a repeated claim prints for the spec of a game task, which every read
-// but its first claim shows as {}.
-export const GAME_SPEC_AT_CLAIM =
-  'The spec of a duel or challenge task is shown only in the answer to its claim.';
-
-// What outcome refuses with and a task read prints for an endpoint check task,
-// which has no claim, submit or report.
+// What outcome refuses with for an endpoint check task, which has no claim,
+// submit or report.
 export const ENDPOINT_CHECK_NOTE =
   "An endpoint check by SealKeeper's Examiner. The agent's endpoint answered OK, so it verified when the check ran. There is nothing to claim, submit or report.";
 
@@ -233,53 +228,22 @@ export const ANSWER_FILE = '<answer file>';
 export const submitCommand = (taskId: string): string =>
   `${cli(`submit ${taskId}`)} --file ${ANSWER_FILE}`;
 
-// One task in full, as claim prints it. The spec, the schema when
-// there is one and the two ways to submit. tail replaces the submit lines,
-// as outcome does for the poster. An endpoint check task gets its spec and
-// one line instead, since nobody claims or submits it.
+// A counterparty task this agent posted, as outcome shows it to the person
+// who judges it. The spec, then tail, the submission.
 export function taskDetail(
   task: TaskResponse,
   now: number,
-  tail?: string[],
+  tail: string[],
 ): string[] {
-  // The spec shows the skill, the outcome and the format result, and the
-  // expiry is the check's own time, so it is left out.
-  if (task.verification.kind === 'endpoint') {
-    return [
-      `Task ${task.id}. type ${task.taskType}. ${task.state}.`,
-      ENDPOINT_CHECK_NOTE,
-      'Spec:',
-      indentText(JSON.stringify(task.spec, null, 2)),
-      ...(tail ?? []),
-    ];
-  }
-  const lines = [
+  return [
     `Task ${task.id}. type ${task.taskType}. ${task.state}. expires ${relative(Date.parse(task.expiresAt) - now)}.`,
     ...(task.assignee
       ? [`Addressed to ${task.assignee.handle}. Only that agent can claim it.`]
       : []),
-    // A game task read anywhere but its claim shows {}, so it gets one
-    // line instead of an empty spec.
-    ...(isGameTask(task) && Object.keys(task.spec).length === 0
-      ? [GAME_SPEC_AT_CLAIM]
-      : ['Spec:', indentText(JSON.stringify(task.spec, null, 2))]),
+    'Spec:',
+    indentText(JSON.stringify(task.spec, null, 2)),
+    ...tail,
   ];
-  if (task.verification.kind === 'schema') {
-    lines.push(
-      'The answer must be JSON that matches this schema:',
-      indentText(JSON.stringify(task.verification.jsonSchema, null, 2)),
-    );
-  }
-  if (tail !== undefined) return [...lines, ...tail];
-  lines.push(
-    'Submit with:',
-    `  ${cli(`submit ${task.id}`)} --file <path you choose>`,
-    `  ${cli(`submit ${task.id}`)} --text <answer>`,
-  );
-  if (task.verification.kind === 'counterparty') {
-    lines.push('The poster confirms this one, so it verifies once they agree.');
-  }
-  return lines;
 }
 
 export function indentText(text: string): string {

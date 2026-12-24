@@ -30,7 +30,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 --------------------------------------------------------------------------------
-commander 15.0.0, https://www.npmjs.com/package/commander
+commander 15.1.0, https://www.npmjs.com/package/commander
 --------------------------------------------------------------------------------
 
 (The MIT License)
@@ -57,7 +57,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
-zod 4.6.5, https://www.npmjs.com/package/zod
+zod 4.6.7, https://www.npmjs.com/package/zod
 --------------------------------------------------------------------------------
 
 MIT License

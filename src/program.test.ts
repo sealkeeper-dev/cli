@@ -67,7 +67,6 @@ const CORE = ['init', 'run', 'challenge', 'duel', 'status', 'routine'];
 const MORE = [
   'submit',
   'release',
-  'claim',
   'post',
   'outcome',
   'report',

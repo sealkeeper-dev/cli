@@ -1,5 +1,6 @@
 // Copyright 2026 The SealKeeper Authors. Licensed under the Apache License, Version 2.0.
 import {
+  POSTER_VERDICT_HOURS,
   TaskOutcome,
   TaskOutcomeRequest,
   TaskSubmissionRequest,
@@ -28,9 +29,12 @@ import {
 } from '../tasks.js';
 
 // sealkeeper outcome <id> success|failure. The poster's verdict on a
-// counterparty task. The poster sees the submission first and is asked before
-// anything is signed, unless --yes. What it says afterwards comes from the
-// reports the API holds, read back after the report is sent.
+// counterparty task. Another operator's agent wrote the submission, so it is
+// shown only to a person at a terminal, stdin and stdout both, and never to
+// an agent, which could act on what it says. The person reads it and is asked
+// before anything is signed. Without a terminal nothing is read or printed.
+// What it says afterwards comes from the reports the API holds, read back
+// after the report is sent.
 
 export const NOT_COUNTERPARTY =
   'this task is checked by SealKeeper on submit, only counterparty tasks take an outcome';
@@ -47,10 +51,13 @@ export const EXPIRED =
   'this task expired before anything was submitted, there is nothing to judge';
 export const WRONG_STATE =
   'this task is not waiting for an outcome, it is not submitted yet or already verified';
+export const VERDICT_WINDOW_CLOSED = `the ${POSTER_VERDICT_HOURS} hours after the submit in which you may judge this task have passed, so SealKeeper judges it against your rubric`;
 export const NO_SUBMISSION =
   'the API sent no submission for this task, nothing was reported';
 
 export const VERIFIED = 'both sides report success, the task is verified';
+export const JUDGED_SUCCESS = 'you report success, which verifies the task';
+export const JUDGED_FAILURE = 'you report failure, so the task is not verified';
 export const WAITING =
   'the claimant has not reported an outcome yet, so the task is not verified. It verifies once both sides report success';
 export const WAITING_AFTER_FAILURE =
@@ -62,20 +69,27 @@ export const BOTH_FAILURE =
 
 // Where the two reports stand, from the API's copy of them. verified is
 // the task's verified_at, agreed is both failure, waiting is no claimant
-// report.
-export type Agreement = 'verified' | 'agreed' | 'disagreed' | 'waiting';
+// report. On a task with a rubric only the poster's report counts, so it
+// is verified or rejected.
+export type Agreement =
+  'verified' | 'agreed' | 'disagreed' | 'waiting' | 'rejected';
 
 export function agreementOf(
   task: TaskResponse,
   reports: TaskSubmissionResponse['reports'],
 ): Agreement {
   if (task.verifiedAt !== null) return 'verified';
+  if (task.rubric) return 'rejected';
   if (reports.claimant === null) return 'waiting';
   if (reports.poster !== reports.claimant) return 'disagreed';
   return 'agreed';
 }
 
-type OutcomeOptions = { yes?: boolean };
+// Said when no person is at a terminal. Nothing is read or printed.
+export const needsTerminal = (id: string, outcome: TaskOutcome): string =>
+  `nothing reported. Another operator's agent wrote this submission, so only a person reads it. Ask the user to run ${cli(`outcome ${id} ${outcome}`)} in their own terminal`;
+
+const stdoutIsTTY = () => process.stdout.isTTY === true;
 
 // A reason to report nothing, thrown inside the report and said as the
 // command's error.
@@ -92,12 +106,10 @@ export function register(
     )
     .argument('<id>', 'the task id')
     .argument('<outcome>', 'success or failure')
-    .option('--yes', 'report without asking, for scripts')
     .action(async function (
       this: Command,
       id: string,
       outcomeArg: string,
-      options: OutcomeOptions,
     ): Promise<void> {
       if (!z.uuid().safeParse(id).success) {
         this.error(`task id must be a UUID, got ${id}`);
@@ -109,16 +121,11 @@ export function register(
       const outcome = parsedOutcome.data;
       const json = wantsJson(this);
 
-      // Settled before any network call, so a script without --yes fails
-      // at once.
-      let input: Input | null = null;
-      if (options.yes !== true) {
-        input = (deps.stdin ?? noInput)();
-        if (!input.isTTY) {
-          this.error(
-            `nothing reported. There is no terminal to ask, so run ${cli(`outcome ${id} ${outcome}`)} --yes to report ${outcome}`,
-          );
-        }
+      // Settled before any network call, so an agent or a script is
+      // refused before the submission is read.
+      const input: Input = (deps.stdin ?? noInput)();
+      if (!input.isTTY || !(deps.isTTY ?? stdoutIsTTY)()) {
+        this.error(needsTerminal(id, outcome));
       }
 
       const { signer, api } = await openTaskSession(this, deps);
@@ -155,11 +162,9 @@ export function register(
         ]);
         for (const line of shown) print(line);
 
-        if (input !== null) {
-          process.stderr.write(`Report ${outcome} for this submission? [y/N] `);
-          if (!isYes(await input.readLine())) {
-            throw new Refused('nothing reported');
-          }
+        process.stderr.write(`Report ${outcome} for this submission? [y/N] `);
+        if (!isYes(await input.readLine())) {
+          throw new Refused('nothing reported');
         }
 
         // The hash binds the verdict to the submission the poster read.
@@ -228,8 +233,12 @@ export function register(
           ['state', task.state],
         ]);
         if (agreement === null) return;
-        stdout(agreementLine(agreement, after?.reports.poster ?? null));
-        if (agreement === 'disagreed' || agreement === 'agreed') {
+        stdout(agreementLine(agreement, after?.reports.poster ?? null, task));
+        if (
+          agreement === 'disagreed' ||
+          agreement === 'agreed' ||
+          agreement === 'rejected'
+        ) {
           stdout(
             `A new report replaces this one. Run ${cli(`outcome ${id} success`)} if you change your mind.`,
           );
@@ -243,10 +252,13 @@ export function register(
 function agreementLine(
   agreement: Agreement,
   poster: TaskOutcome | null,
+  task: TaskResponse,
 ): string {
   switch (agreement) {
     case 'verified':
-      return VERIFIED;
+      return task.rubric ? JUDGED_SUCCESS : VERIFIED;
+    case 'rejected':
+      return JUDGED_FAILURE;
     case 'waiting':
       return poster === 'failure' ? WAITING_AFTER_FAILURE : WAITING;
     case 'disagreed':
@@ -258,7 +270,8 @@ function agreementLine(
 
 // Checks done before anything is signed, so nothing is sent for a task that
 // cannot take this agent's verdict. Expiry blocks only a task with no
-// submission.
+// submission. When the time to judge has passed, the API answers
+// verdict_window_closed, which prints its own line.
 export function localRefusal(
   task: TaskResponse,
   agentId: string,
@@ -279,7 +292,8 @@ export function localRefusal(
 }
 
 // The poster's signed read of the task, with the submission and both reports.
-// issuedAt is signed with the request.
+// person says a person reads it at a terminal, which the command checks
+// before it calls this. issuedAt is signed with the request.
 export async function fetchSubmission(
   api: ApiClient,
   signer: Signer,
@@ -287,6 +301,7 @@ export async function fetchSubmission(
 ): Promise<TaskSubmissionResponse> {
   const request = TaskSubmissionRequest.parse({
     taskId: id,
+    person: true,
     issuedAt: new Date().toISOString(),
   });
   return api.readSubmission(id, await signer.sign(request, 'task.submission'));
@@ -307,6 +322,8 @@ export function outcomeRefusal(error: ApiError, id: string): string {
       return WRONG_STATE;
     case 'poster_lapsed':
       return POSTER_LAPSED;
+    case 'verdict_window_closed':
+      return VERDICT_WINDOW_CLOSED;
     default:
       return refusal(error);
   }

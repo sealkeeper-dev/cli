@@ -3,7 +3,6 @@ import { Command } from 'commander';
 import { type AgentDeps, register as registerAgent } from './commands/agent.js';
 import { register as registerChallenge } from './commands/challenge.js';
 import { register as registerCheck } from './commands/check.js';
-import { register as registerClaim } from './commands/claim.js';
 import {
   type ConfigDeps,
   register as registerConfig,
@@ -106,7 +105,6 @@ export function createProgram(deps: ProgramDeps = {}): Command {
   program.commandsGroup(MORE_GROUP);
   registerSubmit(program, deps.tasks);
   registerRelease(program, deps.tasks);
-  registerClaim(program, deps.tasks);
   registerPost(program, deps.tasks);
   registerOutcome(program, deps.tasks);
   registerReport(program, deps.tasks);

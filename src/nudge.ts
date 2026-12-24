@@ -23,8 +23,9 @@ import { dailyCeilingReached, todayOf } from './today.js';
 // nudge is on. Turning the nudge on fills it once, see setNudge. No cache, an
 // older one or no config means no summary. It only runs once the operator said
 // yes, nudge.json on, and it only points at the run flow, at tasks addressed to
-// this agent and at outcomes this agent owes. Never at open tasks from other
-// posters. It names the run flow and leaves running it to the user's say.
+// this agent and at outcomes this agent owes, each with a line that says who
+// acts on it. Never at open tasks from other posters. It names the run flow
+// and leaves running it to the user's say.
 
 // Only the fields the summary reads, so a goal answer with more fields, or
 // a newer one, still fits.
@@ -145,10 +146,14 @@ export function goalSummary(
   const outcomes = countOf(goal.pending.outcomes);
   const forOthers = countOf(goal.pending.posterOutcomes);
   if (addressed > 0) {
-    waiting.push(`${plural(addressed, 'task', 'tasks')} addressed to you`);
+    waiting.push(
+      `${plural(addressed, 'task', 'tasks')} addressed to you, which only the routine takes`,
+    );
   }
   if (outcomes > 0) {
-    waiting.push(`${plural(outcomes, 'outcome', 'outcomes')} to report`);
+    waiting.push(
+      `${plural(outcomes, 'outcome', 'outcomes')} to report in your own terminal`,
+    );
   }
   if (forOthers > 0) {
     waiting.push(
@@ -165,7 +170,7 @@ export function goalSummary(
     lines.push(
       `Today's ${today.ceiling} counted tasks are done, more today would not move the level.`,
     );
-  } else if (waiting.length > 0 || (next !== null && widest !== null)) {
+  } else if (next !== null && widest !== null) {
     lines.push(
       `${run} works on this. Run it only when the user asks for it or agrees.`,
     );

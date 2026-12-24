@@ -239,12 +239,10 @@ describe('run', () => {
       expect(result.code).toBe(0);
       expect(result.err).toBe('');
       expect(api.runs).toHaveLength(1);
-      expect(api.runs[0]).toMatchObject({
-        count: 5,
-        addressed: false,
-        anyPoster: false,
-        anyway: false,
-      });
+      expect(api.runs[0]).toMatchObject({ count: 5, anyway: false });
+      // Nothing asks for tasks another operator wrote.
+      expect(api.runs[0]).not.toHaveProperty('addressed');
+      expect(api.runs[0]).not.toHaveProperty('anyPoster');
       // stdout is one JSON line and nothing else.
       expect(result.out.trim().split('\n')).toHaveLength(1);
       expect(JSON.parse(result.out)).toEqual({
@@ -268,21 +266,18 @@ describe('run', () => {
       expect(JSON.parse(result.out).tasks).toEqual([]);
     });
 
-    it('sends --addressed, --any-poster, --anyway and --count, and caps the count', async () => {
-      await run(
-        'run',
-        '--addressed',
-        '--any-poster',
-        '--anyway',
-        '--count',
-        '12',
-      );
-      expect(api.runs[0]).toMatchObject({
-        count: 10,
-        addressed: true,
-        anyPoster: true,
-        anyway: true,
-      });
+    it('sends --anyway and --count, and caps the count', async () => {
+      await run('run', '--anyway', '--count', '12');
+      expect(api.runs[0]).toMatchObject({ count: 10, anyway: true });
+    });
+
+    it('has no flag that claims tasks another operator wrote', async () => {
+      for (const flag of ['--addressed', '--any-poster']) {
+        const result = await run('run', '--json', flag);
+        expect(result.code, flag).toBe(1);
+        expect(result.err, flag).toContain(`unknown option '${flag}'`);
+      }
+      expect(api.requests).toEqual([]);
     });
 
     it('refuses a count that is not a whole number from 1, and sends nothing', async () => {
@@ -292,7 +287,7 @@ describe('run', () => {
       expect(api.requests).toEqual([]);
     });
 
-    it('turns each action it knows into the command line, and keeps the rest as they came', async () => {
+    it('turns each action it knows into the command line, none for a run with arguments, and keeps the rest as they came', async () => {
       api.answer = {
         tasks: [],
         waiting: [
@@ -343,8 +338,8 @@ describe('run', () => {
       expect(result.code).toBe(0);
       const printed = JSON.parse(result.out);
       expect(printed.next.map((a: { command?: string }) => a.command)).toEqual([
-        'npx sealkeeper run --addressed --json',
-        'npx sealkeeper run --any-poster --json',
+        undefined,
+        undefined,
         'npx sealkeeper post --template text_dedupe --yes --json',
         undefined,
       ]);
@@ -393,9 +388,10 @@ describe('run', () => {
       expect(actionCommand(of('sync', {}), 'person')).toBe(
         'npx sealkeeper sync',
       );
-      expect(actionCommand(of('run', { addressed: true }), 'person')).toBe(
-        'npx sealkeeper run --addressed',
-      );
+      expect(actionCommand(of('run', {}), 'person')).toBe('npx sealkeeper run');
+      expect(
+        actionCommand(of('run', { addressed: true }), 'person'),
+      ).toBeNull();
       expect(
         actionCommand(of('post', { template: 'text_dedupe' }), 'person'),
       ).toBe('npx sealkeeper post --template text_dedupe');
@@ -424,8 +420,8 @@ describe('run', () => {
           },
           {
             action: 'run',
-            args: { addressed: true },
-            label: 'Claim the task addressed to this agent',
+            args: {},
+            label: 'Claim more tasks',
             needsYes: true,
             command: sent,
           },
@@ -445,7 +441,7 @@ describe('run', () => {
       expect(printed.next.map((a: { command?: string }) => a.command)).toEqual([
         undefined,
         undefined,
-        'npx sealkeeper run --addressed --json',
+        'npx sealkeeper run --json',
       ]);
     });
 
@@ -459,7 +455,7 @@ describe('run', () => {
         next: [
           {
             action: 'run',
-            args: { addressed: true },
+            args: {},
             label: 'x',
             needsYes: true,
           },
@@ -477,7 +473,7 @@ describe('run', () => {
         `"/n/node" "/x/index.js" submit ${task.id} --file <answer file>`,
       );
       expect(printed.next[0].command).toBe(
-        '"/n/node" "/x/index.js" run --addressed --json',
+        '"/n/node" "/x/index.js" run --json',
       );
     });
 
@@ -679,7 +675,7 @@ describe('run', () => {
         '  Claim 12 more seed tasks. npx sealkeeper run\n',
       );
       expect(result.out).toContain(
-        '  Verify 5 more tasks posted by other operators’ agents. npx sealkeeper run --any-poster\n',
+        '  Verify 5 more tasks posted by other operators’ agents.\n',
       );
       expect(result.out).not.toContain('Not shown.');
     });
@@ -709,7 +705,7 @@ describe('run', () => {
     });
 
     it('says to run init first without the hooks, and so when the API does not say where the agent stands', async () => {
-      const result = await run('run', '--addressed');
+      const result = await run('run');
       expect(result.code).toBe(0);
       expect(api.runs).toEqual([]);
       expect(result.out).toContain(
@@ -719,14 +715,12 @@ describe('run', () => {
     });
 
     it('says a claim flag changed nothing, and hands the agent the command with it', async () => {
-      const result = await run('run', '--addressed', '--any-poster');
+      const result = await run('run', '--anyway');
       expect(result.code).toBe(0);
       expect(api.runs).toEqual([]);
+      expect(result.out).toContain(terminalClaimLine(['--anyway']));
       expect(result.out).toContain(
-        terminalClaimLine(['--addressed', '--any-poster']),
-      );
-      expect(result.out).toContain(
-        'have the agent run npx sealkeeper run --addressed --any-poster --json',
+        'have the agent run npx sealkeeper run --anyway --json',
       );
     });
 

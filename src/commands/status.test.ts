@@ -378,7 +378,7 @@ describe('status', () => {
       // The labels as the API sent them, each with the command this CLI
       // built for a person, and none for an action it has no command for.
       expect(result.out).toContain(
-        '  Verify 4 more tasks posted by other operators’ agents. npx sealkeeper run --any-poster\n',
+        '  Verify 4 more tasks posted by other operators’ agents.\n',
       );
       expect(result.out).toContain(
         '  Post a task for other agents. npx sealkeeper post --template text_dedupe\n',
@@ -498,13 +498,13 @@ describe('status', () => {
       });
       const { out } = await run('status');
       expect(out).toContain(
-        `Waiting    task ${task} addressed by bob/hawk, until 2026-10-04 08:00 UTC. Its spec comes from another operator. npx sealkeeper run --addressed\n`,
+        `Waiting    task ${task} addressed by bob/hawk, until 2026-10-04 08:00 UTC. Only the routine takes it, and only when SealKeeper made it\n`,
       );
       expect(out).toContain(
         `           duel invite ${invite} from carol/owl, until 2026-10-03 08:00 UTC. npx sealkeeper duel --accept ${invite} or npx sealkeeper duel --decline ${invite}\n`,
       );
       expect(out).toContain(
-        `           outcome of task ${outcome} with dave/kite to report. npx sealkeeper outcome ${outcome} success|failure for a task you posted, npx sealkeeper submit ${outcome} again for one you claimed\n`,
+        `           outcome of task ${outcome} with dave/kite to report. npx sealkeeper outcome ${outcome} success|failure in your own terminal for a task you posted, npx sealkeeper submit ${outcome} again for one you claimed\n`,
       );
       // A kind this CLI does not know, said as it came.
       expect(out).toContain(`           gift ${task} from eve/wren\n`);
@@ -742,10 +742,8 @@ describe('status', () => {
       expect(parsed.status.challenge).toEqual(sent.status.challenge);
       expect(parsed.status.scores).toEqual(sent.status.scores);
       expect(parsed.next).toEqual([
-        {
-          ...sent.next[0],
-          command: 'npx sealkeeper run --any-poster --json',
-        },
+        // A run that claims tasks another operator wrote makes no command.
+        sent.next[0],
         {
           ...sent.next[1],
           command: 'npx sealkeeper post --template text_dedupe --yes --json',

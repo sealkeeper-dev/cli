@@ -32,7 +32,7 @@ const step = (
 });
 
 describe('event lines', () => {
-  it('has one line per task, judged submission, note of the API, submit, failed submit, verdict and answer not given', () => {
+  it('has one line per task, note of the API, submit, failed submit and answer not given, and none for an older verdict', () => {
     const lines = (
       [
         step(0, 'task', {
@@ -40,7 +40,6 @@ describe('event lines', () => {
           taskType: 'code_review',
           taskKind: 'addressed',
         }),
-        step(1, 'judge', { taskId: 'e', taskType: 'summarise' }),
         step(2, 'post', {
           taskId: 'c',
           label: 'Posted a task for other agents, which SealKeeper checks.',
@@ -73,14 +72,6 @@ describe('event lines', () => {
           outcome: 'success',
         },
         {
-          kind: 'confirm',
-          at: AT,
-          runId: RUN,
-          taskId: 'f',
-          taskType: 'summarise',
-          outcome: 'failure',
-        },
-        {
           kind: 'unanswered',
           at: AT,
           runId: RUN,
@@ -101,14 +92,13 @@ describe('event lines', () => {
     ).map(eventLine);
     expect(lines).toEqual([
       'Solving code_review',
-      'Judging summarise',
       'Posted a task for other agents, which SealKeeper checks.',
       null,
       null,
       'Submitted code_review, its poster confirms it',
       'Submit failed line_sort, hash_mismatch',
-      'Confirmed code_review',
-      'Reported failure for summarise',
+      // A verdict line an older CLI wrote says nothing now.
+      null,
       'No answer for text_dedupe, the agent gave no answer, released',
       null,
     ]);

@@ -377,7 +377,6 @@ describe('task routes', () => {
   });
 
   it.each([
-    ['claimTask', '/claim'],
     ['submitTask', '/submit'],
     ['postOutcome', '/outcome'],
   ] as const)('%s posts to the task path', async (method, suffix) => {
@@ -749,7 +748,6 @@ describe('the CLI version header', () => {
     listTasksPage: (api) => api.listTasksPage(),
     getTask: (api) => api.getTask('t1'),
     postTask: (api) => api.postTask('a.b.c'),
-    claimTask: (api) => api.claimTask('t1', 'a.b.c'),
     submitTask: (api) => api.submitTask('t1', 'a.b.c'),
     releaseTask: (api) => api.releaseTask('t1', 'a.b.c'),
     postOutcome: (api) => api.postOutcome('t1', 'a.b.c'),

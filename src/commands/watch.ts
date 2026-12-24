@@ -684,14 +684,14 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
 
   watch
     .command('alerts')
-    .description('Show your Testbench alerts, newest first')
+    .description('Show your Testbench and Watchlist alerts, newest first')
     .option('--filter <filter>', `one of ${ALERT_FILTERS.join(', ')}`)
     .option('--cursor <cursor>', 'the next page, as the last page named it')
     .action(async function (
       this: Command,
       options: { filter?: string; cursor?: string },
     ): Promise<void> {
-      const query = new URLSearchParams({ source: 'testbench' });
+      const query = new URLSearchParams({ source: 'testbench,watchlist' });
       if (options.filter !== undefined) {
         if (!(ALERT_FILTERS as readonly string[]).includes(options.filter)) {
           this.error(
@@ -707,13 +707,28 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
         deps,
         `/v1/me/notifications?${query.toString()}`,
         AlertsSchema,
-        { ok: [200] },
-      );
+        { ok: [200], keep: ['validation_failed'] },
+      ).catch((error: unknown) => {
+        // A refusal of the source names ends with one line saying the API needs an update.
+        if (
+          error instanceof ApiError &&
+          error.issues.some((i) => i.path[0] === 'source')
+        ) {
+          this.error(
+            'this SealKeeper API cannot list Testbench and Watchlist alerts together yet, try again after it is updated',
+            { exitCode: EXIT_ERROR },
+          );
+        }
+        if (error instanceof ApiError) {
+          this.error(error.message, { exitCode: EXIT_ERROR });
+        }
+        throw error;
+      });
       if (wantsJson(this)) {
         stdout(JSON.stringify(json));
         return;
       }
-      if (data.items.length === 0) stdout('no Testbench alerts');
+      if (data.items.length === 0) stdout('no Testbench or Watchlist alerts');
       for (const a of data.items) stdout(alertLine(a));
       if (data.nextCursor) {
         stdout(

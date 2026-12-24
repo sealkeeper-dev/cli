@@ -192,7 +192,6 @@ describe('config', () => {
       limits: {
         claimsPerDay: 10,
         networkClaimsPerDay: 2,
-        confirmsPerDay: 10,
         postsPerDay: 3,
         minutesPerRun: 15,
         tokensPerRun: 300_000,

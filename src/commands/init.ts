@@ -2003,11 +2003,7 @@ async function offerVersionMove(
 // this run would have them run a project's node or script, and its one line
 // already says what to do instead.
 type HooksResult =
-  | 'none'
-  | 'present'
-  | 'installed'
-  | 'not-installed'
-  | 'refused';
+  'none' | 'present' | 'installed' | 'not-installed' | 'refused';
 
 // Asks whether to install the Claude Code hooks when Claude Code is set up here
 // and a person can answer. Yes, or just Enter, runs installClaudeCode, the

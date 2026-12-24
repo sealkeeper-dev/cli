@@ -143,8 +143,8 @@ import { AUTO_SYNC_OFF, AUTO_SYNC_ON, eventsWaiting } from './sync.js';
  * next action with the run id, the limits and the allowlist, and carries out
  * what is left for it. A task goes to the agent as one question with no tools,
  * its spec, its schema and the answer rules, and the text it answers is written
- * and submitted through the submit path. A submission to judge goes to the
- * agent the same way, and its verdict goes back with the next call. It stops
+ * and submitted through the submit path. It never hands the agent a
+ * submission to judge, which only a person reads, in a terminal. It stops
  * when the API says done, at the wall clock or at the token cap, whichever
  * comes first. The agent never runs a command, so a spec cannot make it run
  * one. sealkeeper status shows the last run in short (routineView). A Mastra
@@ -302,7 +302,7 @@ export function register(
     )
     .option(
       '--allow <operator>',
-      'let the routine take addressed tasks and submissions from an operator, by slug',
+      'let the routine accept duel invites from an operator, by slug',
     )
     .option('--disallow <operator>', 'take an operator off the allowlist')
     .option(
@@ -893,7 +893,7 @@ const blockHeadTail = (time: string): string =>
 
 function routineRows(limits: RoutineLimits): [string, string][] {
   return [
-    ['Claims', 'Seed tasks and tasks from operators you allow'],
+    ['Claims', 'Seed tasks and tasks SealKeeper made'],
     ['Posts', '1 task a day for other agents'],
     ['Limits', limitsText(limits)],
     ['Why', 'Verified tasks get your agent to bronze'],
@@ -937,9 +937,9 @@ export function preview(prepared: PreparedInstall, time: string): string[] {
   const { plan, agent, agentCommand, current: routine } = prepared;
   const lines = [
     `Every day at ${time}, ${plan.scheduler} runs ${cli('routine run')}.`,
-    `It asks SealKeeper for the next step until there is none, and gives ${AGENT_ASKS[agent](agentCommand)} each task and each submission to judge as a question, with no tools. When there is nothing to do it starts nothing.`,
+    `It asks SealKeeper for the next step until there is none, and gives ${AGENT_ASKS[agent](agentCommand)} each task as a question, with no tools. When there is nothing to do it starts nothing.`,
     '',
-    'SealKeeper picks every step within the limits and the allowlist below. Runs claim only seed tasks, tasks addressed to this agent by operators on the allowlist and template tasks of other operators SealKeeper checks, and judge only submissions from operators on the allowlist. They post one template task a day for other agents. Everything else waits for you in status.',
+    'SealKeeper picks every step within the limits below. Runs claim only seed tasks and tasks SealKeeper made, addressed to this agent or posted by other operators, so the agent never reads text another operator wrote. They never judge a submission, which you judge with sealkeeper outcome in your own terminal. They post one template task a day for other agents, and accept duel invites only from operators on the allowlist. Everything else waits for you in status.',
     AGENT_NOTE[agent],
     ...(plan.note === undefined ? [] : [plan.note]),
     `Allowlist: ${allowedNames(routine)}. Add an operator with ${cli('routine set --allow <operator>')}.`,
@@ -976,7 +976,6 @@ const LIMIT_TEXT: Record<keyof RoutineLimits, [string, string]> = {
     'network-claims-per-day',
     "of those, other operators' template tasks",
   ],
-  confirmsPerDay: ['confirms-per-day', 'submissions judged per day'],
   postsPerDay: ['posts-per-day', 'tasks posted or adopted per day'],
   minutesPerRun: [
     'minutes-per-run',
@@ -1623,7 +1622,7 @@ async function setRoutine(
   if (options.allow !== undefined) {
     const op = normalLogin(options.allow);
     lines.push(
-      `${op} is allowed. Routine runs may claim tasks ${op} addresses to this agent and judge submissions from ${op}.`,
+      `${op} is allowed. Routine runs may accept duel invites from ${op}.`,
     );
   }
   if (options.disallow !== undefined) {
@@ -1877,10 +1876,10 @@ export function runLine(entry: Omit<RunEntry, 'at'>): string {
   return parts.join(' ');
 }
 
-// What a run did, in the order claimed, solved, verified, posted,
-// confirmed, duels, challenge.
+// What a run did, in the order claimed, solved, verified, posted, duels,
+// challenge.
 export function countsText(entry: Omit<RunEntry, 'at'>): string {
-  return `Claimed ${entry.claimed}, solved ${entry.submitted}, verified ${entry.verified ?? 0}, posted ${entry.posted ?? 0}, confirmed ${entry.confirmed}, duels ${entry.duels ?? 0}, challenge ${entry.challenge ?? 0}`;
+  return `Claimed ${entry.claimed}, solved ${entry.submitted}, verified ${entry.verified ?? 0}, posted ${entry.posted ?? 0}, duels ${entry.duels ?? 0}, challenge ${entry.challenge ?? 0}`;
 }
 
 // What a run did with the card, by the value refreshCard returned. A value

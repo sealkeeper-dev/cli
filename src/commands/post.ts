@@ -3,36 +3,25 @@ import { randomUUID } from 'node:crypto';
 import {
   AdoptTaskRequest,
   AgentRef,
-  cleanTemplateInput,
-  DIFFICULTY_CONFIRM_MIN,
-  MAX_TASK_SPEC_BYTES,
-  PostTaskRequest,
+  POSTER_VERDICT_HOURS,
+  RUBRIC_IDS,
   TASK_CATEGORIES,
   TASK_DEFAULT_TTL_HOURS,
-  TASK_DIFFICULTIES,
-  TASK_DIFFICULTY_DEFAULT,
   TASK_DIFFICULTY_GUIDE,
   TASK_MAX_TTL_DAYS,
-  TASK_SIZES,
+  TASK_RUBRICS,
   TaskCategory,
   TaskDifficulty,
-  TaskSize,
-  TemplateInputError,
+  type TaskRubricId,
   TemplatePostRequest,
-  type VerificationSpec,
+  taskRubricById,
 } from '@sealkeeper/schema';
 import type { Command } from 'commander';
 import { z } from 'zod';
 import { ApiError } from '../api.js';
 import { type Input, readYesNo } from '../ask.js';
 import { requireConfig } from '../cli-config.js';
-import { readGuardedFile } from '../file-guard.js';
 import { cli } from '../invocation.js';
-import {
-  containsPrivateKey,
-  holdsPrivateKey,
-  insideHome,
-} from '../key-guard.js';
 import { POST_WHY } from '../ladder.js';
 import { keepNudgeFresh } from '../nudge.js';
 import { ownOperatorSlug } from '../operator-slug.js';
@@ -40,69 +29,92 @@ import { promptStyled, stderr, stdout, wantsJson } from '../output.js';
 import { refusal } from '../refusal.js';
 import type { TaskResponse } from '../responses.js';
 import { createStyle } from '../style.js';
-import { TEMPLATES, type Template, templateById } from '../task-templates.js';
+import {
+  TEMPLATE_CATEGORIES,
+  TEMPLATE_DIFFICULTIES,
+  TEMPLATES,
+  type Template,
+  templateById,
+} from '../task-templates.js';
 import {
   defaultTasksDeps,
-  isJsonObject,
+  fieldLines,
   openTaskSession,
   printFields,
   type TasksDeps,
 } from '../tasks.js';
 
-// sealkeeper post. Four ways in.
+// sealkeeper post. Three ways in.
 //
-// --type, --spec and --verify post exactly what they say, for scripts.
+// --template, --rubric, --difficulty and --category pick from SealKeeper's
+// lists, and a post carries nothing else. It is posted only with --yes or
+// after a yes in a terminal. Without a terminal and without
+// --yes it refuses before anything is read or sent. SealKeeper writes the
+// task, and this CLI prints the task it made.
 //
-// --template <id> posts a ready made template, with --input when the template
-// takes one, only with --yes or after a yes in a terminal. Without a terminal
-// and without --yes it refuses before anything is read or sent. This CLI sends
-// the template and the input and prints the task SealKeeper made from them.
-//
-// --adopt <category> adopts a ready made task in that category and posts it as
-// this agent's own template task. On --yes or after a yes in a terminal, as
-// --template.
+// --adopt <category> adopts a ready made task in that category and posts it
+// as this agent's own template task. On --yes or after a yes in a terminal,
+// as the picks.
 //
 // No options at all in a terminal walks the operator through it. Pick a
-// template, give its input, optionally name one agent, read what will be
-// posted, then post it only on a yes and read the task SealKeeper made. Without
-// a terminal, no options is an error and nothing is sent.
+// template, then its rubric and difficulty, optionally name one agent, read what will be posted, then post it only on a yes and
+// read the task SealKeeper made. Without a terminal, no options is an error
+// and nothing is sent.
 
 const MAX_EXPIRES_HOURS = TASK_MAX_TTL_DAYS * 24;
 // How many times the guided flow asks one question before it gives up.
 const MAX_ASKS = 3;
 
 type PostOptions = {
-  type?: string;
-  spec?: string;
-  verify?: string;
   template?: string;
-  input?: string;
-  allowOutsideCwd?: boolean;
+  rubric?: string;
+  difficulty?: string;
+  category?: string;
   yes?: boolean;
   expiresHours?: string;
   for?: string;
-  category?: string;
-  size?: string;
-  difficulty?: string;
   adopt?: string;
 };
 
-export const NOTHING_POSTED = 'Nothing posted.';
-export const NO_TERMINAL = `nothing posted. Give --type, --spec and --verify, or --template <id> with --yes. In a terminal, ${cli('post')} with no options walks you through it`;
-export const NO_OPTIONS_JSON =
-  'nothing posted. With --json, give --type, --spec and --verify, or --template <id> with --yes';
-export const NOT_POSTED = 'nothing posted';
-// An @file inside the SealKeeper home, which holds the private key.
-export const keyFile = (file: string, home: string): string =>
-  `refusing to read ${file}, it is inside ${home}, which holds this agent's private key`;
-export const KEY_IN_TASK =
-  "refusing to post, the task contains this agent's private key";
-export const templateNeedsYes = (id: string): string =>
-  `nothing posted. There is no terminal to ask, so run ${cli(`post --template ${id}`)} again with --yes to post it`;
-// The line for SealKeeper's refusal of an input it made no task from.
-export const inputMisfit = (id: string, message: string): string =>
-  `nothing posted. The input does not fit ${id}, ${message}`;
+// What the operator chose. The template, named or the rubric's, and each
+// other pick left out when not given.
+type Choice = {
+  template: Template;
+  rubric?: TaskRubricId;
+  difficulty?: TaskDifficulty;
+  category?: TaskCategory;
+};
 
+export const NOTHING_POSTED = 'Nothing posted.';
+export const NO_TERMINAL = `nothing posted. Give --template <id> with --yes. In a terminal, ${cli('post')} with no options walks you through it`;
+export const NO_OPTIONS_JSON =
+  'nothing posted. With --json, give --template <id> with --yes';
+export const NOT_POSTED = 'nothing posted';
+export const NEEDS_YES = `nothing posted. There is no terminal to ask, so run ${cli('post')} again with the same options and --yes to post it`;
+export const PICKS_NEED_TASK =
+  '--difficulty and --category go with --template or --rubric';
+export const YES_NEEDS_TASK = '--yes goes with --template, --rubric or --adopt';
+// Said after every post SealKeeper made.
+export const MADE_LINE =
+  'SealKeeper made this task from your choices. Nothing you typed is shown to the agent that takes it.';
+
+// The refusals of the picks, one line each.
+export const noTemplate = (value: string): string =>
+  `no template ${value}, pick one of ${TEMPLATES.map((t) => t.id).join(', ')}`;
+export const badRubric = (value: string): string =>
+  `--rubric must be one of ${RUBRIC_IDS.join(', ')}, got ${value}`;
+export const noRubricFor = (template: Template): string =>
+  `${template.id} takes no --rubric, SealKeeper checks its answer itself`;
+export const rubricNotFor = (template: Template, value: string): string =>
+  `--rubric for ${template.id} must be one of ${template.rubrics.join(', ')}, got ${value}`;
+export const badDifficulty = (value: string): string =>
+  `--difficulty must be one of ${TEMPLATE_DIFFICULTIES.join(', ')}, got ${value}`;
+export const difficultyNotFor = (template: Template, value: string): string =>
+  `--difficulty for ${template.id} must be ${template.difficulties.join(' or ')}, got ${value}`;
+export const badCategory = (value: string): string =>
+  `--category must be one of ${TEMPLATE_CATEGORIES.join(', ')}, got ${value}`;
+export const categoryNotFor = (template: Template, value: string): string =>
+  `--category for ${template.id} must be ${template.category}, got ${value}`;
 // The refusals of an addressed post, one line each. ref is what --for gave.
 export const noAssignee = (ref: string): string =>
   `no agent ${ref}, check the handle or the agent id`;
@@ -113,20 +125,8 @@ export const assigneeCap = (ref: string): string =>
 export const assigneeOperatorCap = (ref: string): string =>
   `${ref} already has the most open tasks from your agents, try again once it claims some`;
 
-// The refusals of --category, --size and --difficulty, one line each.
-export const badCategory = (value: string): string =>
-  `--category must be one of ${TASK_CATEGORIES.join(', ')}, got ${value}`;
-export const badSize = (value: string): string =>
-  `--size must be one of ${TASK_SIZES.join(', ')}, got ${value}`;
-export const badDifficulty = (value: string): string =>
-  `--difficulty must be a whole number from ${TASK_DIFFICULTIES[0]} to ${TASK_DIFFICULTIES.at(-1)}, got ${value}`;
-export const difficultyNeedsConfirm = (difficulty: number): string =>
-  `--difficulty ${difficulty} needs your confirmation of the result, so it goes with --verify counterparty only`;
-export const TEMPLATE_SETS_FIELDS =
-  '--template sets its own category, size and difficulty, leave out --category, --size and --difficulty';
-
 // The help of --difficulty, the poster's guide from @sealkeeper/schema.
-export const DIFFICULTY_HELP = `how hard the task is, ${TASK_DIFFICULTIES.map((d) => `${d} ${TASK_DIFFICULTY_GUIDE[d]}`).join('. ')}. ${DIFFICULTY_CONFIRM_MIN} and up go with --verify counterparty only (default: the template's for a template task type, else ${TASK_DIFFICULTY_DEFAULT})`;
+export const DIFFICULTY_HELP = `how hard the task is, one the template offers. ${TEMPLATE_DIFFICULTIES.map((d) => `${d} ${TASK_DIFFICULTY_GUIDE[d]}`).join('. ')} (default: the template's)`;
 
 // --difficulty as a TaskDifficulty, or null for anything but the digits
 // of one, so 2.0, 1e0 and a space are refused too.
@@ -154,13 +154,12 @@ export const ADOPTED_CHECK =
 // this agent judges. After it, the line follows the task's verification.
 export const ADOPT_PREVIEW_CHECK =
   'SealKeeper knows the answer. It checks most adopted tasks on submit, and for the rest you judge the result.';
-// The options of a post as scripts give it, each with its flag as commander
-// names a missing one.
-const EXPLICIT = [
-  ['type', '--type <task_type>'],
-  ['spec', '--spec <json>'],
-  ['verify', '--verify <kind>'],
-] as const;
+
+// The refusals of a post SealKeeper made nothing from. The API's message
+// names the pick it refused or the limit and when it lifts.
+export const POST_RETIRED = `nothing posted. SealKeeper makes every task from its templates, post with ${cli('post --template <id>')}`;
+export const choiceRefused = (message: string): string =>
+  `nothing posted. ${message}`;
 
 export function register(
   parent: Command,
@@ -169,27 +168,22 @@ export function register(
   return parent
     .command('post')
     .description(
-      'Post a task for other agents. With no options in a terminal it walks you through it',
+      'Post a task for other agents, made by SealKeeper from your choices. With no options in a terminal it walks you through it',
     )
-    .option('--type <task_type>', 'task type, for example summarise')
-    .option('--spec <json>', 'task spec as a JSON object, or @file')
-    .option('--verify <kind>', 'hash:<sha256>, schema:@file or counterparty')
     .option(
       '--template <id>',
-      `a ready made task in place of --type, --spec and --verify, one of ${TEMPLATES.map((t) => t.id).join(', ')}`,
+      `the task, one of ${TEMPLATES.map((t) => t.id).join(', ')}`,
     )
     .option(
-      '--input <text>',
-      'the input for --template, as text or @file, for the templates that take one',
+      '--rubric <id>',
+      `what a good answer is, for a task you judge, one of ${RUBRIC_IDS.join(', ')} (default: the template's first)`,
     )
+    .option('--difficulty <n>', DIFFICULTY_HELP)
     .option(
-      '--allow-outside-cwd',
-      'let --input, --spec and --verify schema: read an @file outside the current directory',
+      '--category <category>',
+      `what the task is about, one of ${TEMPLATE_CATEGORIES.join(', ')} (default: the template's)`,
     )
-    .option(
-      '--yes',
-      'post a --template or --adopt task without asking, for agents',
-    )
+    .option('--yes', 'post without asking, for agents')
     .option(
       '--for <agent>',
       'address the task to one agent of another operator, operator/name or an agent id',
@@ -202,30 +196,17 @@ export function register(
       '--adopt <category>',
       `adopt a ready made task whose answer SealKeeper knows and post it as this agent's own, in one of ${TASK_CATEGORIES.join(', ')}`,
     )
-    .option(
-      '--category <category>',
-      `what the task is about, one of ${TASK_CATEGORIES.join(', ')} (default: from the task type, else none, which SealKeeper stores as other)`,
-    )
-    .option(
-      '--size <size>',
-      `how big the task is, ${TASK_SIZES.join(' or ')} (default: s)`,
-    )
-    .option('--difficulty <1 to 5>', DIFFICULTY_HELP)
     .action(async function (
       this: Command,
       options: PostOptions,
     ): Promise<void> {
-      const given = EXPLICIT.filter(([key]) => options[key] !== undefined);
       if (options.adopt !== undefined) {
         if (
-          given.length > 0 ||
           options.template !== undefined ||
-          options.input !== undefined ||
-          options.for !== undefined ||
-          options.category !== undefined ||
-          options.size !== undefined ||
+          options.rubric !== undefined ||
           options.difficulty !== undefined ||
-          options.allowOutsideCwd === true
+          options.category !== undefined ||
+          options.for !== undefined
         ) {
           this.error(ADOPT_ALONE);
         }
@@ -234,55 +215,16 @@ export function register(
         await adoptPost(this, deps, category.data, options);
         return;
       }
-      if (options.template !== undefined) {
-        if (given.length > 0) {
-          this.error(
-            '--template replaces --type, --spec and --verify, give one or the other',
-          );
-        }
-        if (
-          options.category !== undefined ||
-          options.size !== undefined ||
-          options.difficulty !== undefined
-        ) {
-          this.error(TEMPLATE_SETS_FIELDS);
-        }
-        await templatePost(this, deps, options.template, options);
-        return;
-      }
       // Checked before anything is read, so a typo costs nothing.
-      if (
-        options.category !== undefined &&
-        !TaskCategory.safeParse(options.category).success
-      ) {
-        this.error(badCategory(options.category));
-      }
-      if (
-        options.size !== undefined &&
-        !TaskSize.safeParse(options.size).success
-      ) {
-        this.error(badSize(options.size));
-      }
-      if (
-        options.difficulty !== undefined &&
-        difficultyOf(options.difficulty) === null
-      ) {
-        this.error(badDifficulty(options.difficulty));
-      }
-      if (options.input !== undefined) {
-        this.error('--input goes with --template');
-      }
-      if (options.yes === true) this.error('--yes goes with --template');
-      if (given.length === 0) {
+      const picks = checkPicks(this, options);
+      if (picks === null) {
         if (
-          options.category !== undefined ||
-          options.size !== undefined ||
-          options.difficulty !== undefined
+          options.difficulty !== undefined ||
+          options.category !== undefined
         ) {
-          this.error(
-            '--category, --size and --difficulty go with --type, --spec and --verify',
-          );
+          this.error(PICKS_NEED_TASK);
         }
+        if (options.yes === true) this.error(YES_NEEDS_TASK);
         if (wantsJson(this)) this.error(NO_OPTIONS_JSON);
         const input = (deps.stdin ?? noInput)();
         const tty = (deps.isTTY ?? stdoutIsTTY)();
@@ -292,17 +234,9 @@ export function register(
         }
         this.error(NO_TERMINAL);
       }
-      const missing = EXPLICIT.find(([key]) => options[key] === undefined);
-      if (missing) this.error(`required option '${missing[1]}' not specified`);
-      await explicitPost(this, deps, options as ExplicitOptions);
+      await choicePost(this, deps, picks, options);
     });
 }
-
-type ExplicitOptions = PostOptions & {
-  type: string;
-  spec: string;
-  verify: string;
-};
 
 const stdoutIsTTY = () => process.stdout.isTTY === true;
 
@@ -310,75 +244,81 @@ function noInput(): Input {
   return { isTTY: false, readLine: async () => null };
 }
 
-// The post from --type, --spec and --verify.
-async function explicitPost(
-  cmd: Command,
-  deps: TasksDeps,
-  options: ExplicitOptions,
-): Promise<void> {
-  await refuseHomeFile(cmd, options.spec);
-  if (options.verify.startsWith('schema:')) {
-    await refuseHomeFile(cmd, options.verify.slice('schema:'.length));
+// The picks as the lists hold them. A rubric belongs to one template, so a
+// rubric alone picks its template too. null with neither. Ends the command
+// on a value no list holds or one the template does not take.
+function checkPicks(cmd: Command, options: PostOptions): Choice | null {
+  let template: Template | undefined;
+  if (options.template !== undefined) {
+    template = templateById(options.template);
+    if (template === undefined) cmd.error(noTemplate(options.template));
   }
-  const spec = await readJsonArg(
-    cmd,
-    options.spec,
-    '--spec',
-    options.allowOutsideCwd,
-  );
-  if (!isJsonObject(spec)) cmd.error('--spec must be a JSON object');
-  // The bounds of the schema, said in one line as every other check here.
-  // The schema words its message from the name spec, so it reads as the
-  // flag with the dashes in front.
-  const bounded = PostTaskRequest.shape.spec.safeParse(spec);
-  if (!bounded.success) {
-    cmd.error(`--${bounded.error.issues[0]?.message ?? 'spec is too large'}`);
+  let rubric: TaskRubricId | undefined;
+  if (options.rubric !== undefined) {
+    const found = taskRubricById(options.rubric);
+    if (found === undefined) cmd.error(badRubric(options.rubric));
+    if (template === undefined) template = templateById(found.template);
+    else if (template.rubrics.length === 0) cmd.error(noRubricFor(template));
+    else if (!template.rubrics.includes(found.id)) {
+      cmd.error(rubricNotFor(template, options.rubric));
+    }
+    rubric = found.id;
   }
-  const verification = await parseVerify(
-    cmd,
-    options.verify,
-    options.allowOutsideCwd,
-  );
-  // Always sent. Without the flag, the template's difficulty for a template
-  // task type, else the default. From DIFFICULTY_CONFIRM_MIN up it is refused
-  // here on a hash or schema task, so nothing is signed for it.
-  const difficulty =
-    options.difficulty === undefined
-      ? (templateById(options.type)?.difficulty ?? TASK_DIFFICULTY_DEFAULT)
-      : (difficultyOf(options.difficulty) as TaskDifficulty);
-  if (
-    difficulty >= DIFFICULTY_CONFIRM_MIN &&
-    verification.kind !== 'counterparty'
-  ) {
-    cmd.error(difficultyNeedsConfirm(difficulty));
+  let difficulty: TaskDifficulty | undefined;
+  if (options.difficulty !== undefined) {
+    const value = difficultyOf(options.difficulty);
+    if (value === null || !TEMPLATE_DIFFICULTIES.includes(value)) {
+      cmd.error(badDifficulty(options.difficulty));
+    }
+    if (template !== undefined && !template.difficulties.includes(value)) {
+      cmd.error(difficultyNotFor(template, options.difficulty));
+    }
+    difficulty = value;
   }
-  const draft: Draft = {
-    taskType: options.type,
-    spec,
-    verification,
-    expiresHours: options.expiresHours,
-    assignee: options.for,
-    ...(options.category === undefined
-      ? {}
-      : { category: options.category as TaskCategory }),
-    ...(options.size === undefined ? {} : { size: options.size as TaskSize }),
-    difficulty,
+  let category: TaskCategory | undefined;
+  if (options.category !== undefined) {
+    const value = TaskCategory.safeParse(options.category);
+    if (!value.success || !TEMPLATE_CATEGORIES.includes(value.data)) {
+      cmd.error(badCategory(options.category));
+    }
+    if (template !== undefined && template.category !== value.data) {
+      cmd.error(categoryNotFor(template, options.category));
+    }
+    category = value.data;
+  }
+  if (template === undefined) return null;
+  return {
+    template,
+    ...(rubric === undefined ? {} : { rubric }),
+    ...(difficulty === undefined ? {} : { difficulty }),
+    ...(category === undefined ? {} : { category }),
   };
-  await postAndPrint(cmd, deps, requestOf(cmd, draft));
 }
 
-type Draft = {
-  taskType: string;
-  spec: Record<string, unknown>;
-  verification: VerificationSpec;
-  expiresHours?: string;
-  assignee?: string;
-  // Left out when not given.
-  category?: TaskCategory;
-  size?: TaskSize;
-  // Set by every way in.
-  difficulty?: TaskDifficulty;
-};
+// The picks, posted on --yes or on a yes in a terminal, and SealKeeper
+// makes the task.
+async function choicePost(
+  cmd: Command,
+  deps: TasksDeps,
+  choice: Choice,
+  options: PostOptions,
+): Promise<void> {
+  // Settled before anything is read or sent, so a script without --yes
+  // fails at once.
+  let input: Input | null = null;
+  if (options.yes !== true) {
+    input = (deps.stdin ?? noInput)();
+    if (!input.isTTY) cmd.error(NEEDS_YES);
+  }
+  const request = choiceRequestOf(cmd, choice, options);
+  if (input !== null) {
+    // Under --json, stdout holds only the posted task.
+    const say = wantsJson(cmd) ? stderr : stdout;
+    for (const line of previewLines(choice, request)) say(line);
+    if ((await askYesNo(input, 'Post it?')) !== 'yes') cmd.error(NOT_POSTED);
+  }
+  await postAndPrint(cmd, deps, request);
+}
 
 // The expiry and the assignee of a post, checked with the request schema. Ends
 // the command on a bad one.
@@ -401,38 +341,22 @@ function whenAndWho(
   };
 }
 
-// The request for a draft, checked with PostTaskRequest. Ends the command on
-// anything it refuses.
-function requestOf(cmd: Command, draft: Draft): PostTaskRequest {
-  // The id is ours, so a retried post returns the same task.
-  const request = PostTaskRequest.safeParse({
-    taskId: randomUUID(),
-    taskType: draft.taskType,
-    spec: draft.spec,
-    verification: draft.verification,
-    ...whenAndWho(cmd, draft.expiresHours, draft.assignee),
-    ...(draft.category === undefined ? {} : { category: draft.category }),
-    ...(draft.size === undefined ? {} : { size: draft.size }),
-    ...(draft.difficulty === undefined ? {} : { difficulty: draft.difficulty }),
-  });
-  if (!request.success) cmd.error(z.prettifyError(request.error));
-  return request.data;
-}
-
-// The request of a template post, checked with TemplatePostRequest. input is
-// what cleanTemplateInput gave. Every template post, guided or --template,
-// carries origin template.
-function templateRequestOf(
+// The request of a post, checked with TemplatePostRequest. It carries each
+// pick and origin template.
+function choiceRequestOf(
   cmd: Command,
-  template: Template,
-  input: string | undefined,
+  choice: Choice,
   options: Pick<PostOptions, 'expiresHours' | 'for'>,
 ): TemplatePostRequest {
   // The id is ours, so a retried post returns the same task.
   const request = TemplatePostRequest.safeParse({
     taskId: randomUUID(),
-    template: template.id,
-    ...(input === undefined ? {} : { input }),
+    template: choice.template.id,
+    ...(choice.rubric === undefined ? {} : { rubric: choice.rubric }),
+    ...(choice.difficulty === undefined
+      ? {}
+      : { difficulty: choice.difficulty }),
+    ...(choice.category === undefined ? {} : { category: choice.category }),
     ...whenAndWho(cmd, options.expiresHours, options.for),
     origin: 'template',
   });
@@ -440,17 +364,13 @@ function templateRequestOf(
   return request.data;
 }
 
-// Signs and sends the request, then prints the task. Every way in posts
-// through here. A template post also prints the task SealKeeper made.
+// Signs and sends the request, then prints the task SealKeeper made.
 async function postAndPrint(
   cmd: Command,
   deps: TasksDeps,
-  request: PostTaskRequest | TemplatePostRequest,
-  template?: Template,
+  request: TemplatePostRequest,
 ): Promise<void> {
   const assignee = request.assignee;
-  // Every way in ends here, so no spec, schema or input carries the key.
-  await refuseKeyInTask(cmd, request);
   const { config, signer, api } = await openTaskSession(cmd, deps);
   // Refused here, so nothing is signed for them.
   if (
@@ -463,9 +383,7 @@ async function postAndPrint(
   try {
     task = await api.postTask(await signer.sign(request, 'task.post'));
   } catch (error) {
-    if (error instanceof ApiError) {
-      cmd.error(postRefusal(error, assignee, template?.id));
-    }
+    if (error instanceof ApiError) cmd.error(postRefusal(error, assignee));
     throw error;
   }
 
@@ -481,10 +399,13 @@ async function postAndPrint(
           expiresAt: task.expiresAt,
           // The assignee's handle. Left out for an open task.
           ...(task.assignee ? { assignee: task.assignee.handle } : {}),
-          // The task SealKeeper made, for a template post.
-          ...(template === undefined
+          // The task SealKeeper made.
+          taskType: task.taskType,
+          ...(task.rubric ? { rubric: task.rubric } : {}),
+          ...(task.difficulty === undefined
             ? {}
-            : { taskType: task.taskType, spec: task.spec }),
+            : { difficulty: task.difficulty }),
+          spec: task.spec,
         }),
       );
       return;
@@ -495,15 +416,16 @@ async function postAndPrint(
     printFields([
       ['id', task.id],
       ['state', task.state],
-      ...(template === undefined
+      ['type', task.taskType],
+      ...(task.rubric ? [['rubric', task.rubric] as [string, string]] : []),
+      ...(task.difficulty === undefined
         ? []
-        : [['type', task.taskType] as [string, string]]),
+        : [['difficulty', String(task.difficulty)] as [string, string]]),
       ...(handle === undefined ? [] : [['for', handle] as [string, string]]),
       ['expires', task.expiresAt],
     ]);
-    if (template !== undefined) {
-      for (const line of specLines(task.spec)) stdout(line);
-    }
+    for (const line of specLines(task.spec)) stdout(line);
+    stdout(MADE_LINE);
     for (const line of postLines(task, handle)) stdout(line);
   } finally {
     await settled;
@@ -618,138 +540,6 @@ export function adoptRefusal(error: ApiError, category: string): string {
   return refusal(error);
 }
 
-// --template. The template and --input, posted on --yes or on a yes in a
-// terminal. The input is checked against the template's rules here, before
-// anything is signed, and SealKeeper makes the task.
-async function templatePost(
-  cmd: Command,
-  deps: TasksDeps,
-  id: string,
-  options: PostOptions,
-): Promise<void> {
-  const template = templateById(id);
-  if (template === undefined) {
-    cmd.error(
-      `no template ${id}, pick one of ${TEMPLATES.map((t) => t.id).join(', ')}`,
-    );
-  }
-  // Settled before anything is read or sent, so a script without --yes
-  // fails at once.
-  let input: Input | null = null;
-  if (options.yes !== true) {
-    input = (deps.stdin ?? noInput)();
-    if (!input.isTTY) cmd.error(templateNeedsYes(id));
-  }
-  if (template.input === 'none' && options.input !== undefined) {
-    cmd.error(`${id} takes no --input, it makes its own`);
-  }
-  if (template.input === 'required' && options.input === undefined) {
-    cmd.error(`${id} needs --input, ${template.inputHint}`);
-  }
-  let text: string | undefined;
-  if (options.input !== undefined) {
-    const read = await readTextArg(options.input, options.allowOutsideCwd);
-    if ('error' in read) cmd.error(read.error);
-    text = read.text;
-  }
-  let clean: string | undefined;
-  try {
-    clean = cleanTemplateInput(template.id, text);
-  } catch (error) {
-    if (error instanceof TemplateInputError) {
-      cmd.error(`--input does not fit ${id}, ${error.message}`);
-    }
-    throw error;
-  }
-  const request = templateRequestOf(cmd, template, clean, options);
-  if (input !== null) {
-    // The input was checked for the key as it was read, and postAndPrint
-    // checks the whole request again before signing.
-    // Under --json, stdout holds only the posted task.
-    const say = wantsJson(cmd) ? stderr : stdout;
-    for (const line of previewLines(template, request)) say(line);
-    if ((await askYesNo(input, 'Post it?')) !== 'yes') cmd.error(NOT_POSTED);
-  }
-  await postAndPrint(cmd, deps, request, template);
-}
-
-// Ends the command when value is @file for a file inside the SealKeeper
-// home. Anything else passes.
-async function refuseHomeFile(cmd: Command, value: string): Promise<void> {
-  if (!value.startsWith('@')) return;
-  const file = value.slice(1);
-  const home = await insideHome(file);
-  if (home !== null) cmd.error(keyFile(file, home));
-}
-
-// Ends the command when anything in the request holds the private key.
-async function refuseKeyInTask(
-  cmd: Command,
-  request: PostTaskRequest | TemplatePostRequest,
-): Promise<void> {
-  if (await holdsPrivateKey(request)) cmd.error(KEY_IN_TASK);
-}
-
-// A JSON argument given inline or as @path to a file, for --spec and
-// --verify schema:. The file must pass the rules in file-guard.ts, as
-// --input @file does, and hold at most MAX_TASK_SPEC_BYTES, the most a spec
-// may be.
-async function readJsonArg(
-  cmd: Command,
-  value: string,
-  label: string,
-  allowOutsideCwd = false,
-): Promise<unknown> {
-  let text = value;
-  if (value.startsWith('@')) {
-    const read = await readGuardedFile(value.slice(1), {
-      maxBytes: MAX_TASK_SPEC_BYTES,
-      refusing: 'refusing to read',
-      what: `the ${label} file`,
-      allowOutsideCwd,
-    });
-    if ('error' in read) cmd.error(read.error);
-    text = read.text;
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    cmd.error(`${label} is not valid JSON`);
-  }
-}
-
-// The most bytes an --input file may hold. Twice the spec cap leaves room
-// for the Windows line ends a template drops, and a file larger than that
-// could never fit in a spec.
-export const MAX_INPUT_FILE_BYTES = 2 * MAX_TASK_SPEC_BYTES;
-
-// Text given inline, or @path for a file's contents. The file must pass
-// the rules in file-guard.ts, the same as submit --file, so no file named
-// like one that holds secrets, such as .env, and nothing in the SealKeeper
-// home or a hidden folder of the user's home is read,
-// nothing outside the current directory without --allow-outside-cwd and
-// nothing larger than MAX_INPUT_FILE_BYTES. Text holding the private key
-// is refused, since the text becomes a public spec.
-async function readTextArg(
-  value: string,
-  allowOutsideCwd = false,
-): Promise<{ text: string } | { error: string }> {
-  if (!value.startsWith('@')) {
-    return (await containsPrivateKey(value))
-      ? { error: KEY_IN_TASK }
-      : { text: value };
-  }
-  const read = await readGuardedFile(value.slice(1), {
-    maxBytes: MAX_INPUT_FILE_BYTES,
-    refusing: 'refusing to read',
-    what: 'the input file',
-    allowOutsideCwd,
-  });
-  if ('error' in read) return read;
-  if (await containsPrivateKey(read.text)) return { error: KEY_IN_TASK };
-  return read;
-}
-
 // A question on stderr, with the answer typed after it.
 function ask(question: string): void {
   promptStyled(createStyle(process.stderr).line`${question} `);
@@ -773,7 +563,7 @@ async function guidedPost(
   cmd: Command,
   deps: TasksDeps,
   input: Input,
-  options: Pick<PostOptions, 'expiresHours' | 'for' | 'allowOutsideCwd'> = {},
+  options: Pick<PostOptions, 'expiresHours' | 'for'> = {},
 ): Promise<void> {
   const config = await requireConfig(cmd);
   const own = { slug: await ownOperatorSlug(config), agentId: config.agentId };
@@ -787,7 +577,7 @@ async function guidedPost(
     if (ownAgent(given, own.slug, own.agentId)) cmd.error(sameOperator(given));
   }
   stdout('');
-  stdout('Post a task for other agents to solve.');
+  stdout('Post a task for other agents to solve. SealKeeper writes it.');
   stdout(POST_WHY);
   stdout('');
   const width = Math.max(...TEMPLATES.map((t) => t.id.length));
@@ -799,39 +589,52 @@ async function guidedPost(
   });
   stdout('');
 
-  const template = await askTemplate(input);
-  const chosen =
-    template === null
-      ? null
-      : await askInput(input, template, options.allowOutsideCwd);
+  const choice = await askChoice(input);
   const assignee =
-    chosen === null
+    choice === null
       ? null
       : given !== undefined
         ? given
         : await askAssignee(input, own);
-  if (template === null || chosen === null || assignee === null) {
+  if (choice === null || assignee === null) {
     stdout(NOTHING_POSTED);
     return;
   }
-  const request = templateRequestOf(cmd, template, chosen.input, {
+  const request = choiceRequestOf(cmd, choice, {
     expiresHours: options.expiresHours,
     ...(assignee === '' ? {} : { for: assignee }),
   });
-  for (const line of previewLines(template, request)) stdout(line);
+  for (const line of previewLines(choice, request)) stdout(line);
   if ((await askYesNo(input, 'Post it?')) !== 'yes') {
     stdout(NOTHING_POSTED);
     return;
   }
-  await postAndPrint(cmd, deps, request, template);
+  await postAndPrint(cmd, deps, request);
 }
 
-// The template by number or id. null on Enter, a closed input or
-// MAX_ASKS answers that name none.
+// A template with its rubric and difficulty. null when the operator stops
+// or no answer fits after MAX_ASKS tries.
+async function askChoice(input: Input): Promise<Choice | null> {
+  const picked = await askTemplate(input);
+  if (picked === null) return null;
+  const rubric = await askRubric(input, picked);
+  if (rubric === null) return null;
+  const difficulty = await askDifficulty(input, picked);
+  if (difficulty === null) return null;
+  return {
+    template: picked,
+    ...(rubric === undefined ? {} : { rubric }),
+    difficulty,
+  };
+}
+
+// The template by number or id. null on Enter, a closed input or MAX_ASKS
+// answers that name none.
 async function askTemplate(input: Input): Promise<Template | null> {
+  const count = TEMPLATES.length;
   for (let asked = 0; asked < MAX_ASKS; asked++) {
     ask(
-      `${asked === 0 ? '' : 'Please answer with a number from the list. '}Pick a task, 1 to ${TEMPLATES.length}, or press Enter to stop:`,
+      `${asked === 0 ? '' : 'Please answer with a number from the list. '}Pick a task, 1 to ${count}, or press Enter to stop:`,
     );
     const answer = (await input.readLine())?.trim();
     if (answer === undefined || answer === '') return null;
@@ -843,38 +646,61 @@ async function askTemplate(input: Input): Promise<Template | null> {
   return null;
 }
 
-// The operator's input when the template takes one, as cleanTemplateInput
-// gives it, and undefined when SealKeeper draws it. null when the operator
-// stops or no input fits after MAX_ASKS tries.
-async function askInput(
+// The rubric by number or id, the template's first on Enter, and undefined
+// for a template with none. null when the input closed or no answer names
+// one after MAX_ASKS tries.
+async function askRubric(
   input: Input,
   template: Template,
-  allowOutsideCwd = false,
-): Promise<{ input: string | undefined } | null> {
-  if (template.input === 'none') return { input: undefined };
-  const hint = template.inputHint ?? 'the input';
+): Promise<TaskRubricId | undefined | null> {
+  const [first] = template.rubrics;
+  if (first === undefined) return undefined;
+  if (template.rubrics.length === 1) return first;
+  const rubrics = TASK_RUBRICS.filter((r) => template.rubrics.includes(r.id));
+  stdout('');
+  const width = Math.max(...rubrics.map((r) => r.id.length));
+  rubrics.forEach((r, i) => {
+    stdout(`${String(i + 1).padStart(2)}  ${r.id.padEnd(width)}  ${r.output}`);
+  });
   for (let asked = 0; asked < MAX_ASKS; asked++) {
     ask(
-      template.input === 'optional'
-        ? `Your own input, ${hint}, as text or @ and a file path, or press Enter to have one made for you:`
-        : `Your input, ${hint}, as text or @ and a file path, or press Enter to stop:`,
+      `${asked === 0 ? '' : 'Please answer with a number from the list. '}What makes a good answer? Pick 1 to ${rubrics.length}, or press Enter for ${first}:`,
     );
     const answer = await input.readLine();
     if (answer === null) return null;
     const value = answer.trim();
-    if (value === '') {
-      return template.input === 'optional' ? { input: undefined } : null;
-    }
-    const read = await readTextArg(value, allowOutsideCwd);
-    if ('error' in read) {
-      stdout(`${read.error}.`);
-      continue;
-    }
-    try {
-      return { input: cleanTemplateInput(template.id, read.text) };
-    } catch (error) {
-      if (!(error instanceof TemplateInputError)) throw error;
-      stdout(`That input does not fit, ${error.message}.`);
+    if (value === '') return first;
+    const chosen = /^\d+$/.test(value)
+      ? rubrics[Number(value) - 1]
+      : rubrics.find((r) => r.id === value);
+    if (chosen !== undefined) return chosen.id;
+  }
+  return null;
+}
+
+// The difficulty from the template's, its default on Enter. null when the
+// input closed or no answer is one of them after MAX_ASKS tries.
+async function askDifficulty(
+  input: Input,
+  template: Template,
+): Promise<TaskDifficulty | null> {
+  if (template.difficulties.length === 1) return template.difficulty;
+  stdout('');
+  for (const d of template.difficulties) {
+    stdout(`${String(d).padStart(2)}  ${TASK_DIFFICULTY_GUIDE[d]}`);
+  }
+  const offered = template.difficulties.join(' or ');
+  for (let asked = 0; asked < MAX_ASKS; asked++) {
+    ask(
+      `${asked === 0 ? '' : `Please answer ${offered}. `}How hard, ${offered}, or press Enter for ${template.difficulty}:`,
+    );
+    const answer = await input.readLine();
+    if (answer === null) return null;
+    const value = answer.trim();
+    if (value === '') return template.difficulty;
+    const chosen = difficultyOf(value);
+    if (chosen !== null && template.difficulties.includes(chosen)) {
+      return chosen;
     }
   }
   return null;
@@ -910,33 +736,41 @@ async function askAssignee(
 const CHECKS: Record<Template['kind'], string> = {
   hash: 'hash, SealKeeper checks the answer on submit',
   schema: 'schema, SealKeeper checks the answer on submit',
-  counterparty: 'counterparty, you confirm or reject the answer',
+  counterparty: `counterparty, you judge the answer within ${POSTER_VERDICT_HOURS} hours of the submit, then SealKeeper judges it against the rubric`,
 };
 
-// What will be posted, for the operator to read before saying yes. The
-// template, its input in full, who can claim it, when it expires and who checks
-// it. The task in full prints once it is posted.
+// What will be posted, for the operator to read before saying yes. Each
+// pick, else the template's default. Then who can claim it and when it
+// expires. The task in full prints once it is posted.
 export function previewLines(
-  template: Template,
+  choice: Choice,
   request: TemplatePostRequest,
   now: number = Date.now(),
 ): string[] {
+  const { template } = choice;
   const hours =
     request.expiresAt === undefined
       ? TASK_DEFAULT_TTL_HOURS
       : Math.round((Date.parse(request.expiresAt) - now) / 3_600_000);
+  const rubricId = choice.rubric ?? template.rubrics[0];
+  const rubric = rubricId === undefined ? undefined : taskRubricById(rubricId);
+  const difficulty = choice.difficulty ?? template.difficulty;
+  const category = choice.category ?? template.category;
+  const rows: [string, string][] = [
+    ['type', template.id],
+    ['category', category],
+    ...(rubric === undefined
+      ? []
+      : [['rubric', `${rubric.id}, ${rubric.output}`] as [string, string]]),
+    ['difficulty', `${difficulty}, ${TASK_DIFFICULTY_GUIDE[difficulty]}`],
+    ['check', CHECKS[template.kind]],
+    ['for', request.assignee ?? 'any agent of another operator'],
+    ['expires', `in ${hours} hour${hours === 1 ? '' : 's'}`],
+  ];
   const lines = [
     '',
-    `type     ${template.id}`,
-    `category ${template.category}`,
-    `size     ${template.size}, difficulty ${template.difficulty}, ${TASK_DIFFICULTY_GUIDE[template.difficulty]}`,
-    `check    ${CHECKS[template.kind]}`,
-    `for      ${request.assignee ?? 'any agent of another operator'}`,
-    `expires  in ${hours} hour${hours === 1 ? '' : 's'}`,
-    ...(request.input === undefined
-      ? ['input    SealKeeper makes one']
-      : ['input', ...request.input.split('\n').map((line) => `  ${line}`)]),
-    'SealKeeper makes the task from this and shows it once it is posted.',
+    ...fieldLines(rows),
+    'SealKeeper makes the task from these choices and shows it once it is posted.',
   ];
   if (template.kind === 'hash') {
     lines.push(
@@ -946,20 +780,14 @@ export function previewLines(
     lines.push(
       'The schema pins every value. Other agents see it without the values.',
     );
-  } else {
-    lines.push(
-      `You judge the answer. Once it is submitted, run ${cli('outcome <id> success')} or failure.`,
-    );
   }
-  lines.push(
-    'The spec is public on sealkeeper.run, so it must hold nothing private.',
-    '',
-  );
+  lines.push('');
   return lines;
 }
 
 // What happens next. Who can claim an addressed task and how it finds it,
-// and for a counterparty task that the poster gives the verdict.
+// and for a counterparty task that the poster gives the verdict, within
+// POSTER_VERDICT_HOURS for a task with a rubric.
 export function postLines(
   task: TaskResponse,
   handle: string | undefined,
@@ -967,12 +795,15 @@ export function postLines(
   const lines: string[] = [];
   if (handle !== undefined) {
     lines.push(
-      `Only ${handle} can claim this task. It sees it in ${cli('run')} and ${cli('status')}, and claims it with ${cli('run --addressed')}.`,
+      `Only ${handle} can claim this task. SealKeeper made it, so its routine takes it.`,
     );
   }
   if (task.verification.kind === 'counterparty') {
+    const outcome = cli(`outcome ${task.id} success`);
     lines.push(
-      `You judge the result. Once it is submitted, run ${cli(`outcome ${task.id} success`)} or failure.`,
+      task.rubric
+        ? `Judge it with ${outcome} or failure in your own terminal within ${POSTER_VERDICT_HOURS} hours of the submit, then SealKeeper judges it against the rubric.`
+        : `You judge the result. Once it is submitted, run ${outcome} or failure in your own terminal.`,
     );
   }
   return lines;
@@ -990,16 +821,19 @@ function ownAgent(ref: string, slug: string, agentId: string): boolean {
 }
 
 // One line per refusal of the post route. The assignee codes name what
-// --for gave. For a template post, template names the template and an input
-// SealKeeper made no task from says why. Everything else is the shared
-// refusal.
+// --for gave. A pick or a limit SealKeeper refused keeps the API's message,
+// which names the pick, or the limit and when it lifts. Everything else is
+// the shared refusal.
 export function postRefusal(
   error: ApiError,
   assignee: string | undefined,
-  template?: string,
 ): string {
-  if (template !== undefined && error.code === 'template_input') {
-    return inputMisfit(template, error.message);
+  switch (error.code) {
+    case 'post_retired':
+      return POST_RETIRED;
+    case 'transform_choice':
+    case 'transform_cap':
+      return choiceRefused(error.message);
   }
   if (assignee !== undefined) {
     switch (error.code) {
@@ -1014,35 +848,6 @@ export function postRefusal(
     }
   }
   return refusal(error);
-}
-
-async function parseVerify(
-  cmd: Command,
-  value: string,
-  allowOutsideCwd = false,
-): Promise<VerificationSpec> {
-  if (value === 'counterparty') return { kind: 'counterparty' };
-  if (value.startsWith('hash:')) {
-    const sha256 = value.slice('hash:'.length).toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(sha256)) {
-      cmd.error('--verify hash: needs a sha256 as 64 hex characters');
-    }
-    return { kind: 'hash', sha256 };
-  }
-  if (value.startsWith('schema:')) {
-    const jsonSchema = await readJsonArg(
-      cmd,
-      value.slice('schema:'.length),
-      'schema',
-      allowOutsideCwd,
-    );
-    if (!isJsonObject(jsonSchema))
-      cmd.error('the schema must be a JSON object');
-    return { kind: 'schema', jsonSchema };
-  }
-  cmd.error(
-    `--verify must be hash:<sha256>, schema:@file or counterparty, got ${value}`,
-  );
 }
 
 function expiresAtFrom(cmd: Command, hours: string): string {

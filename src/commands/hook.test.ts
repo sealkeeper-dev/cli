@@ -543,7 +543,7 @@ describe('hook claude-code', () => {
     };
     const SUMMARY = [
       'SealKeeper. Level none, 13 of 25 verified tasks to bronze.',
-      '2 tasks addressed to you, 1 outcome to report.',
+      '2 tasks addressed to you, which only the routine takes, 1 outcome to report in your own terminal.',
       '/sealkeeper-run works on this. Run it only when the user asks for it or agrees.',
     ].join('\n');
 

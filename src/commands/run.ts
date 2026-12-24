@@ -23,7 +23,6 @@ import type {
   CoreActionResponse,
   CoreAnswerResponse,
   StatusAnswerResponse,
-  TaskResponse,
 } from '../responses.js';
 import { readStatus } from '../status-answer.js';
 import { createStyle, indent, type Styled } from '../style.js';
@@ -31,7 +30,6 @@ import { templateById } from '../task-templates.js';
 import {
   afterTaskWork,
   defaultTasksDeps,
-  isGameTask,
   openTaskSession,
   recordClaims,
   sendWithFingerprint,
@@ -56,10 +54,8 @@ import { dailyCeilingReached, todayLine, todayOf } from '../today.js';
  * answer as it came and nothing else, plus what only this CLI can add. Each
  * task gets submit, the exact submit command with this machine's invocation and
  * the answer file to fill in, and each action in next that this CLI knows gets
- * command, the exact command line that carries it out. Tasks another operator
- * addressed to this agent, and open tasks other agents posted, are claimed only
- * with --addressed and --any-poster, which next offers and only the user's yes
- * adds.
+ * command, the exact command line that carries it out. run sends no flag that
+ * asks for other operators' tasks.
  */
 
 export const EXPLAIN = [
@@ -83,8 +79,6 @@ const TOP_ACTIONS = 2;
 
 type RunOptions = {
   count: number;
-  addressed?: boolean;
-  anyPoster?: boolean;
   anyway?: boolean;
 };
 
@@ -104,14 +98,6 @@ export function register(
       `how many tasks to hold, 1 to ${RUN_COUNT_MAX}`,
       parseCount,
       RUN_COUNT_DEFAULT,
-    )
-    .option(
-      '--addressed',
-      'also claim the tasks addressed to this agent, first, whose specs are untrusted',
-    )
-    .option(
-      '--any-poster',
-      'also claim tasks other agents posted, whose specs are untrusted',
     )
     .option(
       '--anyway',
@@ -135,8 +121,6 @@ export function register(
           signer,
           RunRequest.parse({
             count: options.count,
-            addressed: options.addressed === true,
-            anyPoster: options.anyPoster === true,
             anyway: options.anyway === true,
             issuedAt: new Date().toISOString(),
           }),
@@ -193,9 +177,9 @@ export function agentAnswer(answer: PrintedAnswer) {
 /*
  * The exact command line of an action in next, with this machine's
  * invocation, or null for an action this CLI does not know, which the
- * agent tells the user by its label. run takes addressed and anyPoster,
- * post one template this CLI has, posted with --yes, which stands for the
- * user's yes the action asks for. challenge and sync take no argument, and
+ * agent tells the user by its label. run takes no argument, and a run
+ * action with any makes no command. post one template this CLI has,
+ * posted with --yes, which stands for the user's yes the action asks for. challenge and sync take no argument, and
  * sync asks before it sends while auto sync is off. duel takes one form of
  * the duel command, see duelWords. An argument this CLI does not know makes
  * no command, so a line never does less than the API meant. run, challenge,
@@ -216,14 +200,9 @@ export function actionCommand(
       : null;
   }
   if (action.action === 'run') {
-    const flags: string[] = [];
-    for (const [key, value] of args) {
-      if (key === 'addressed' && value === true) flags.push('--addressed');
-      else if (key === 'anyPoster' && value === true) {
-        flags.push('--any-poster');
-      } else return null;
-    }
-    return cli(['run', ...flags, ...(agent ? ['--json'] : [])].join(' '));
+    return args.length === 0
+      ? cli(['run', ...(agent ? ['--json'] : [])].join(' '))
+      : null;
   }
   if (action.action === 'duel') {
     const words = duelWords(action.args);
@@ -289,35 +268,10 @@ export function duelWords(args: CoreActionResponse['args']): string[] | null {
   return null;
 }
 
-// A task the claim command claimed or held, in the shape of a run --json
-// task. The submits its claim has left are not known here, so they are
-// left out.
-export function coreTaskOf(task: TaskResponse) {
-  return {
-    id: task.id,
-    kind: isGameTask(task)
-      ? (task.origin ?? 'exchange')
-      : task.assignee
-        ? 'addressed'
-        : task.seed === true
-          ? 'seed'
-          : 'exchange',
-    type: task.taskType,
-    spec: task.spec,
-    schema:
-      task.verification.kind === 'schema' ? task.verification.jsonSchema : null,
-    expiresAt: task.expiresAt,
-  };
-}
-
 // The flags of a claim a terminal run was asked for, so the hand-off line
-// carries them and a printed run --addressed never leads back here.
+// carries them.
 function claimFlags(options: RunOptions): string[] {
-  return [
-    ...(options.addressed === true ? ['--addressed'] : []),
-    ...(options.anyPoster === true ? ['--any-poster'] : []),
-    ...(options.anyway === true ? ['--anyway'] : []),
-  ];
+  return options.anyway === true ? ['--anyway'] : [];
 }
 
 // The terminal run. Claims nothing and sends nothing but reads.

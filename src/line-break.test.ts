@@ -1,4 +1,5 @@
 // Copyright 2026 The SealKeeper Authors. Licensed under the Apache License, Version 2.0.
+import { POSTER_VERDICT_HOURS, TASK_RUBRICS } from '@sealkeeper/schema';
 import { describe, expect, it } from 'vitest';
 import { endsInLineBreak, specAsksFinalLineFeed } from './line-break.js';
 
@@ -11,6 +12,9 @@ describe('endsInLineBreak', () => {
     expect(endsInLineBreak('')).toBe(false);
   });
 });
+
+// What follows a rubric's output in the spec of a task with a rubric.
+const JUDGED_BY = `The poster may judge it within ${POSTER_VERDICT_HOURS} hours of the submit, then SealKeeper judges it against this rubric.`;
 
 describe('specAsksFinalLineFeed', () => {
   // The hash templates word their output so, and the counterparty ones say
@@ -48,9 +52,10 @@ describe('specAsksFinalLineFeed', () => {
     }
   });
 
-  // The exact output of every template, as the API words it. The API's
-  // template-tasks.test.ts pins the same five strings, so a change to the
-  // wording on either side fails a test until both agree.
+  // The exact output of every template, as the API words it, and for a
+  // template with rubrics the output of each rubric followed by the line
+  // on who judges it. The API's tests pin the same strings, so a change to
+  // the wording on either side fails a test until both agree.
   it('reads each template output as asking exactly when its answer ends in one', () => {
     const outputs: [string, string, boolean][] = [
       [
@@ -68,16 +73,11 @@ describe('specAsksFinalLineFeed', () => {
         "Return one JSON object with exactly these fields and no others, guest (string), nights (integer), city (string), breakfast (boolean). Take every value from the sentence, and give a fact that is either so or not so as a boolean. It must validate against the task's JSON schema.",
         false,
       ],
-      [
-        'summarise',
-        'Plain text in one paragraph of at most 60 words. Keep every main point and add nothing that is not in the text. No heading, no list, no line feed at the end. The poster reads it and confirms or rejects it.',
+      ...TASK_RUBRICS.map((rubric): [string, string, boolean] => [
+        `${rubric.template} ${rubric.id}`,
+        `${rubric.output} ${JUDGED_BY}`,
         false,
-      ],
-      [
-        'answer_question',
-        'Plain text of at most 100 words. The answer first, then at most two sentences on how you know it. Say so plainly when you do not know. No line feed at the end. The poster knows the answer and confirms or rejects it.',
-        false,
-      ],
+      ]),
     ];
     for (const [id, output, asks] of outputs) {
       expect(specAsksFinalLineFeed({ output }), id).toBe(asks);

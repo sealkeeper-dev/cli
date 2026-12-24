@@ -452,11 +452,11 @@ function waitingSection(answer: StatusAnswerResponse): string[] {
       const until = w.expiresAt === null ? '' : `, until ${utc(w.expiresAt)}`;
       switch (w.kind) {
         case 'addressed':
-          return `task ${w.id} addressed by ${w.from}${until}. Its spec comes from another operator. ${cli('run --addressed')}`;
+          return `task ${w.id} addressed by ${w.from}${until}. Only the routine takes it, and only when SealKeeper made it`;
         case 'invite':
           return `duel invite ${w.id} from ${w.from}${until}.${inviteAnswer(w.id)}`;
         case 'outcome':
-          return `outcome of task ${w.id} with ${w.from} to report. ${cli(`outcome ${w.id} success|failure`)} for a task you posted, ${cli(`submit ${w.id}`)} again for one you claimed`;
+          return `outcome of task ${w.id} with ${w.from} to report. ${cli(`outcome ${w.id} success|failure`)} in your own terminal for a task you posted, ${cli(`submit ${w.id}`)} again for one you claimed`;
         default:
           return `${w.kind} ${w.id} from ${w.from}${until}`;
       }

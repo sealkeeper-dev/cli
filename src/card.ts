@@ -239,16 +239,10 @@ export type CardRefresh =
  * Never throws.
  */
 export type CardState =
-  | 'current'
-  | 'stale'
-  | 'unsealed'
-  | 'gone'
-  | 'changed'
-  | 'unreadable';
+  'current' | 'stale' | 'unsealed' | 'gone' | 'changed' | 'unreadable';
 
 export type CardView =
-  | { state: 'none' }
-  | { state: CardState; path: string; writtenAt: string };
+  { state: 'none' } | { state: CardState; path: string; writtenAt: string };
 
 export async function readCardView(
   agentId: string,
