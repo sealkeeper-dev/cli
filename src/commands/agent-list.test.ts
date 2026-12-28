@@ -82,7 +82,7 @@ describe('sealkeeper agent list', () => {
   it('says to run init when there are no agents', async () => {
     const { code, out } = await run('agent', 'list');
     expect(code).toBe(0);
-    expect(out).toBe('no agents on this machine, run npx sealkeeper init\n');
+    expect(out).toBe('no agents on this machine, run sealkeeper init\n');
     expect(JSON.parse((await run('agent', 'list', '--json')).out)).toEqual({
       agents: [],
     });

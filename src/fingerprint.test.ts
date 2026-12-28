@@ -52,7 +52,11 @@ import {
 } from './fingerprint.js';
 import { captureClaudeCode, projectDir } from './fingerprint-claude-code.js';
 import { linesContent, stableJson } from './fingerprint-content.js';
-import { createObserver, PROMPT_TEXTS_MAX } from './fingerprint-observer.js';
+import {
+  createObserver,
+  PROMPT_TEXTS_MAX,
+  REFRESH_SECONDS,
+} from './fingerprint-observer.js';
 import { sealKeeperSession, withSealKeeper } from './mastra.js';
 import { declaredModel } from './model-name.js';
 import { sealKeeperPlugin } from './openclaw.js';
@@ -740,6 +744,97 @@ describe('the OpenClaw adapter', () => {
       expect(file.openclaw.model_set).toBe(await h('alice-llm-2'));
       expect(file.openclaw.prompt).toBeUndefined();
     });
+  });
+});
+
+// A process that keeps running on one model writes its parts again before
+// they are old enough to be ignored, and not on every step.
+describe('the observer in a process that keeps running', () => {
+  it('still declares its parts after SOURCE_MAX_AGE_SECONDS of model steps', async () => {
+    let clock = NOW;
+    const observer = createObserver(
+      'mastra',
+      () => p,
+      () => clock,
+    );
+    const writtenAt = async () =>
+      JSON.parse(await readFile(p.fingerprintSources, 'utf8')).mastra.at;
+    await observer.tools(new Map([['add', 'add\t{}']]));
+    await observer.prompt('Be terse.');
+    await observer.model('alice-llm-1', null);
+    const declared = await captureParts({
+      paths: p,
+      env: {},
+      now: () => NOW * 1000,
+    });
+
+    // A step before the refresh age writes nothing.
+    clock = NOW + REFRESH_SECONDS - 1;
+    await observer.model('alice-llm-1', null);
+    expect(await writtenAt()).toBe(NOW);
+
+    // One step a day from then on, past the age a source is ignored at.
+    for (let day = 1; day <= 8; day++) {
+      clock = NOW + day * REFRESH_SECONDS;
+      // A model id, a tool set or a text seen before each carry the write.
+      if (day === 2) await observer.tools(new Map([['add', 'add\t{}']]));
+      else if (day === 3) await observer.prompt('Be terse.');
+      else await observer.model('alice-llm-1', null);
+      expect(await writtenAt()).toBe(clock);
+    }
+    expect(clock).toBeGreaterThan(NOW + SOURCE_MAX_AGE_SECONDS);
+    expect(
+      await captureParts({ paths: p, env: {}, now: () => clock * 1000 }),
+    ).toEqual(declared);
+    expect(declared.model_set).not.toBe('not_declared');
+    expect(declared.tools).not.toBe('not_declared');
+    expect(declared.prompt).not.toBe('not_declared');
+  });
+
+  it('leaves what another process wrote since, and what another agent would declare', async () => {
+    let clock = NOW;
+    const first = createObserver(
+      'mastra',
+      () => p,
+      () => clock,
+    );
+    await first.model('alice-llm-1', null);
+
+    // A second process of the same home changes the model half a day later.
+    clock = NOW + REFRESH_SECONDS / 2;
+    await createObserver(
+      'mastra',
+      () => p,
+      () => clock,
+    ).model('alice-llm-2', null);
+    const second = await readFile(p.fingerprintSources, 'utf8');
+    clock = NOW + REFRESH_SECONDS;
+    await first.model('alice-llm-1', null);
+    expect(await readFile(p.fingerprintSources, 'utf8')).toBe(second);
+
+    // The home is set up again for another agent. The parts were hashed for
+    // the first, so they are not written for the second, nor after the
+    // process writes a new part for the second.
+    await writeConfig(
+      {
+        agentId: 'ZZqYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo',
+        operatorLogin: 'alice',
+        name: 'scout',
+        version: '1.0.0',
+        registeredAt: '2026-09-23T08:00:00Z',
+        autoSync: true,
+      },
+      p,
+    );
+    clock = NOW + 3 * REFRESH_SECONDS;
+    await first.model('alice-llm-1', null);
+    expect(await readFile(p.fingerprintSources, 'utf8')).toBe(second);
+    await first.tools(new Map([['add', 'add\t{}']]));
+    const mixed = await readFile(p.fingerprintSources, 'utf8');
+    expect(mixed).not.toBe(second);
+    clock = NOW + 5 * REFRESH_SECONDS;
+    await first.model('alice-llm-1', null);
+    expect(await readFile(p.fingerprintSources, 'utf8')).toBe(mixed);
   });
 });
 

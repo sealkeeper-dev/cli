@@ -62,20 +62,20 @@ Branch on `error.code`, never on the status alone, since several answers share 4
 
 ## Run them
 
-From the root of this repository. The commands name `sealkeeper@latest`, since a bare `npx sealkeeper` here runs this repository's own unbuilt copy. `--at` needs the CLI release after 0.5.5. A SEAL at the pinned clock and at the real one.
+From the root of this repository, with the CLI installed by `npm i -g sealkeeper`, since `npx sealkeeper` here runs this repository's own unbuilt copy. `--at` needs the CLI release after 0.5.5. A SEAL at the pinned clock and at the real one.
 
 ```sh
-npx sealkeeper@latest seal verify - --keys fixtures/keys.json --at 2026-10-01T12:00:00Z < fixtures/seals/v1-valid.txt
-npx sealkeeper@latest seal verify - --keys fixtures/keys.json < fixtures/seals/v1-valid.txt
+sealkeeper seal verify - --keys fixtures/keys.json --at 2026-10-01T12:00:00Z < fixtures/seals/v1-valid.txt
+sealkeeper seal verify - --keys fixtures/keys.json < fixtures/seals/v1-valid.txt
 ```
 
-The first prints `valid Agent SEAL at 2026-10-01T12:00:00.000Z` and exits 0, the second prints `broken SEAL: expired <n> minutes ago` and exits 1. `v7-service-valid` prints `valid Service SEAL at 2026-10-01T12:00:00.000Z`, `level Bronze Service SEAL` and its x402 checks. CLIs up to 0.5.8 print `valid SEAL` without the kind. The CLI writes each reason with spaces, such as `broken SEAL: bad signature`. The handshake beside the version 4 SEAL, at the real clock.
+The first prints `valid SEAL at 2026-10-01T12:00:00.000Z` and exits 0, the second prints `broken SEAL: expired <n> minutes ago` and exits 1. `v7-service-valid` prints `valid SEAL at 2026-10-01T12:00:00.000Z`, `level Bronze SEAL` and its x402 checks. The CLI writes each reason with spaces, such as `broken SEAL: bad signature`. The handshake beside the version 4 SEAL, at the real clock.
 
 ```sh
-npx sealkeeper@latest seal verify - --keys fixtures/keys.json --at 2026-10-01T12:00:00Z --handshake "$(cat fixtures/handshake/handshake.txt)" --nonce fixture-nonce --for fixture-verifier < fixtures/seals/v4-valid.txt
+sealkeeper seal verify - --keys fixtures/keys.json --at 2026-10-01T12:00:00Z --handshake "$(cat fixtures/handshake/handshake.txt)" --nonce fixture-nonce --for fixture-verifier < fixtures/seals/v4-valid.txt
 ```
 
-It prints `valid Agent SEAL at 2026-10-01T12:00:00.000Z` for the SEAL, then `handshake refused: signed outside its window`, and exits 1.
+It prints `valid SEAL at 2026-10-01T12:00:00.000Z` for the SEAL, then `handshake refused: signed outside its window`, and exits 1.
 
 `POST https://api.sealkeeper.run/v1/seal/verify` checks against the production keys, never `keys.json`. So every fixture SEAL answers `{"valid":false,"reason":"unknown_kid"}` there, which is itself a case a reader must handle.
 

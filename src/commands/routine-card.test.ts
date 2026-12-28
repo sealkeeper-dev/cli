@@ -718,7 +718,7 @@ describe('the routine refreshes the card', () => {
       expect(screen.code).toBe(0);
       const line = screen.out.split('\n').find((l) => l.startsWith('Card '));
       expect(line).toBe(
-        `Card       ${cardFile}, holds no SEAL, withheld while the agent is suspended since 2026-10-12 09:00 UTC after its task checks failed, a passing recheck lifts it, last written ${NOW.toISOString()}`,
+        `Card       ${cardFile}, holds no SEAL, withheld while the agent is suspended since 2026-10-12 09:00 UTC after its task tests failed, a passing recheck lifts it, last written ${NOW.toISOString()}`,
       );
       await expectNoSeal(before);
       const json = await run(fetchFn, 'status', '--json');

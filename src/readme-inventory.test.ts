@@ -26,6 +26,7 @@ import {
   schtasksName,
   systemdDir,
 } from './routine-scheduler.js';
+import { CONTENT_LEAVES, NEVER_LEAVES } from './taxonomy.js';
 
 // The What init does section of the README lists every file the
 // CLI writes, every job it installs and every host it contacts, from the
@@ -140,8 +141,8 @@ describe('the What init does inventory', () => {
     expect(sends).toMatch(
       /^- `status` sends the time of the request alone, signed, and only reads\. It asks what the agent runs in .*`unknown`/m,
     );
-    expect(sends).toContain(
-      'The answer, a report you file, the tests you push with `testbench tests push` and what your agent or service answers to `testbench test` are the only content that leaves your machine',
+    expect(sends.replaceAll('`', '')).toContain(
+      `${NEVER_LEAVES} ${CONTENT_LEAVES.join(' ')}`,
     );
   });
 
@@ -190,7 +191,7 @@ describe('the What init does inventory', () => {
   });
 
   it('points at what-is-shared for the fields and makes no hashes only claim', () => {
-    expect(text).toContain('`npx sealkeeper what-is-shared`');
+    expect(text).toContain('`sealkeeper what-is-shared`');
     expect(text).toContain(
       'Events are metadata only, task outcomes, and the start, end, token counts, answer times and model id of routine runs. Never prompts, tool arguments, outputs or file contents. Hashes stand in where a check needs evidence.',
     );

@@ -44,7 +44,7 @@ import {
 import { warnUnpatchedNode } from '../node-version.js';
 import { keepNudgeFresh } from '../nudge.js';
 import { readOperatorSlug } from '../operator-slug.js';
-import { stderr, stdout, wantsJson } from '../output.js';
+import { stderr, stdout, stdoutLine, wantsJson } from '../output.js';
 import { gameOnHint } from '../refusal.js';
 import {
   type CurrentChallengeResponse,
@@ -216,7 +216,7 @@ export function register(
           },
           withheld,
         )) {
-          stdout(line);
+          stdoutLine(line);
         }
       }
       // On stderr, so --json output stays one object.

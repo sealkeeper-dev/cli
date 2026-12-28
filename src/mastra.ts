@@ -117,7 +117,8 @@ export type InstructionsOption = {
   instructions?: string | undefined;
 };
 
-// The prompt part from the text given, written only for a new text. A value
+// The prompt part from the text given, written for a new text, and with the
+// other parts again when they are old. A value
 // that is not text, a function among them, is ignored and never called.
 // Never throws into the agent.
 function observeInstructions(
@@ -180,7 +181,8 @@ export function sealKeeperSession(
     onStepFinish: async (step) => {
       try {
         const seen = stepModel(step);
-        // Written only the first time this process sees the id.
+        // Written the first time this process sees the id, and again when
+        // its last write is old.
         if (seen !== null) void observer.model(seen.id, seen.name);
       } catch {
         // A step that throws when read is skipped.

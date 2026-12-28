@@ -174,7 +174,7 @@ describe('the game settings', () => {
       const result = await run('routine', 'set', '--game-cap', '4', '--yes');
       expect(result.code).toBe(0);
       expect(result.out).toBe(
-        'Game cap 4 units a UTC day, 2 used today. The game is off, npx sealkeeper duel --json, run by your agent, turns it on and looks for a duel\n',
+        'Game cap 4 units a UTC day, 2 used today. The game is off, sealkeeper duel --json, run by your agent, turns it on and looks for a duel\n',
       );
     });
 
@@ -236,7 +236,7 @@ describe('the game settings', () => {
       ]);
       expect(Object.keys(game.sent[0]?.payload ?? {})).toEqual(['issuedAt']);
       expect(result.out).toBe(
-        'Game on, 2 of 5 game units used today, they reset 2026-10-02 00:00 UTC. npx sealkeeper config game off stops it.\n',
+        'Game on, 2 of 5 game units used today, they reset 2026-10-02 00:00 UTC. sealkeeper config game off stops it.\n',
       );
     });
 
@@ -245,7 +245,7 @@ describe('the game settings', () => {
       game.status.cap = 3;
       const result = await run('config', 'game');
       expect(result.out).toBe(
-        'Game off, cap 3 game units a UTC day. npx sealkeeper config game on turns it on.\n',
+        'Game off, cap 3 game units a UTC day. sealkeeper config game on turns it on.\n',
       );
     });
 
@@ -284,12 +284,12 @@ describe('the game settings', () => {
     it('with no word says the duels started against the ceiling the API sent', async () => {
       game.status = { ...game.status, duelsStartedToday: 3, duelsPerDay: 10 };
       expect((await run('config', 'game')).out).toBe(
-        'Game on, 2 of 5 game units used today, they reset 2026-10-02 00:00 UTC. 3 of 10 duels started today. npx sealkeeper config game off stops it.\n',
+        'Game on, 2 of 5 game units used today, they reset 2026-10-02 00:00 UTC. 3 of 10 duels started today. sealkeeper config game off stops it.\n',
       );
       // Half the pair, or a malformed one, is left out.
       game.status = { ...game.status, duelsStartedToday: 3, duelsPerDay: -1 };
       expect((await run('config', 'game')).out).toBe(
-        'Game on, 2 of 5 game units used today, they reset 2026-10-02 00:00 UTC. npx sealkeeper config game off stops it.\n',
+        'Game on, 2 of 5 game units used today, they reset 2026-10-02 00:00 UTC. sealkeeper config game off stops it.\n',
       );
     });
 
@@ -353,7 +353,7 @@ describe('the game settings', () => {
       await rm(join(home, 'config.json'));
       const result = await run('config', 'game', 'off');
       expect(result.code).toBe(1);
-      expect(result.err).toContain('not initialised, run npx sealkeeper init');
+      expect(result.err).toContain('not initialised, run sealkeeper init');
       expect(game.sent).toEqual([]);
     });
   });
@@ -370,7 +370,7 @@ describe('the game settings', () => {
     it.each([
       [
         { status: 403, code: 'game_disabled', message: 'The game is off' },
-        'the game is off for this agent, npx sealkeeper duel --json, run by your agent, turns it on and looks for a duel\n',
+        'the game is off for this agent, sealkeeper duel --json, run by your agent, turns it on and looks for a duel\n',
       ],
       [
         {
@@ -402,7 +402,7 @@ describe('the game settings', () => {
       await rm(join(home, 'config.json'));
       const result = await run('routine', 'set', '--game-cap', '2', '--yes');
       expect(result.code).toBe(1);
-      expect(result.err).toContain('not initialised, run npx sealkeeper init');
+      expect(result.err).toContain('not initialised, run sealkeeper init');
       expect(game.sent).toEqual([]);
     });
   });

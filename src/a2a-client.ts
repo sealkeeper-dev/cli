@@ -76,8 +76,11 @@ function partOf(input: AgentInput): Record<string, unknown> {
   return { kind: 'text', text: input.value };
 }
 
-// The body of an answer, at most AGENT_ANSWER_MAX_BYTES, or null past it.
-export async function readCapped(res: Response): Promise<string | null> {
+// The body of an answer, at most max bytes, or null past it.
+export async function readCapped(
+  res: Response,
+  max = AGENT_ANSWER_MAX_BYTES,
+): Promise<string | null> {
   if (res.body === null) return '';
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -86,7 +89,7 @@ export async function readCapped(res: Response): Promise<string | null> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > AGENT_ANSWER_MAX_BYTES) {
+    if (size > max) {
       await reader.cancel();
       return null;
     }

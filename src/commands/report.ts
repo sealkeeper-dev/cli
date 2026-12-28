@@ -313,9 +313,9 @@ async function fileReport(
 }
 
 // What target names, checked before anything is sent. An agent id, a
-// handle, or a page URL on the SealKeeper site, read as the id or the handle
-// at the start of its path, so a page below it, such as its duels, names
-// the same agent.
+// handle, or a page URL on the SealKeeper site, under /agents/ or /services/,
+// read as the id or the handle that follows, so a page below it, such as its
+// duels, names the same agent.
 type TargetRef = { id: string } | { slug: string; name: string };
 
 export function targetRef(cmd: Command, value: string): TargetRef {
@@ -331,13 +331,11 @@ export function targetRef(cmd: Command, value: string): TargetRef {
       return notOne();
     }
     const site = new URL(PROFILE_BASE_URL);
-    if (url.origin !== site.origin || !url.pathname.startsWith('/agents/')) {
-      return notOne();
-    }
+    const page = /^\/(?:agents|services)\/(.*)$/.exec(url.pathname);
+    if (url.origin !== site.origin || page === null) return notOne();
     let parts: string[];
     try {
-      parts = url.pathname
-        .slice('/agents/'.length)
+      parts = (page[1] as string)
         .split('/')
         .filter((p) => p !== '')
         .map((p) => decodeURIComponent(p));

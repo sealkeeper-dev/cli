@@ -81,10 +81,14 @@ export function answerOf(
   return specAsksFinalLineFeed(spec) ? `${body}\n` : body;
 }
 
-// Untrusted data as JSON for the prompt, with every < written as <.
-// JSON.stringify alone keeps a < as it is, so a spec that holds </spec> could
-// close its tag and write outside it. The escape is plain
-// JSON and reads back as the same text.
+// Untrusted data as JSON for the prompt, with every < written as \u003c and
+// every @ as \u0040. JSON.stringify alone keeps a < as it is, so a spec that
+// holds </spec> could close its tag and write outside it. It keeps an @ too,
+// and an agent program reads an @ followed by a path in its prompt as a file
+// to attach, before the model runs and with no tool call. Each escape is
+// plain JSON and reads back as the same text.
 export function asData(value: unknown, indent?: number): string {
-  return JSON.stringify(value, null, indent).replace(/</g, '\\u003c');
+  return JSON.stringify(value, null, indent)
+    .replace(/</g, '\\u003c')
+    .replace(/@/g, '\\u0040');
 }

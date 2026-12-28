@@ -48,7 +48,7 @@ describe('sync preview', () => {
   beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), 'sealkeeper-preview-'));
     p = paths(home);
-    vi.stubEnv('SEALKEEPER_INVOCATION', 'npx sealkeeper');
+    vi.stubEnv('SEALKEEPER_INVOCATION', 'sealkeeper');
     resetInvocation();
   });
 
@@ -163,7 +163,7 @@ describe('sync preview', () => {
       'the first 3 of 5, as sent',
       ...[...day1, ...day2].slice(0, 3).map((e) => JSON.stringify(e)),
       '',
-      'run npx sealkeeper sync --dry-run to see every event',
+      'run sealkeeper sync --dry-run to see every event',
       '',
       '5 events pending, nothing sent yet. Events older than 7 days are not sent.',
       WIRE_FORM,

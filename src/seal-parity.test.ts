@@ -519,7 +519,7 @@ describe('seal verify --handshake against the reader fixtures', () => {
     );
   });
 
-  it("prints a Service SEAL's level with its kind and its wallet and price as signed", async () => {
+  it("prints a Service SEAL's level and its wallet and price as signed", async () => {
     const index: FixtureIndex = JSON.parse(await fixture('index.json'));
     const service = index.cases.find((c) => c.name === 'v7-service-valid')
       ?.expected?.pinned?.payload as {
@@ -549,10 +549,8 @@ describe('seal verify --handshake against the reader fixtures', () => {
         },
       ],
     });
-    expect(lines[0]).toBe('level Silver Service SEAL');
-    expect(lines).toContain(
-      'x402 valid challenges 55 of 56 checks, 1 endpoint',
-    );
+    expect(lines[0]).toBe('level Silver SEAL');
+    expect(lines).toContain('x402 valid challenges 55 of 56 tests, 1 endpoint');
     expect(lines).toContain('wallet not proven');
     expect(lines).toContain(
       'wallet changes in 30 days 2, last on 2026-09-30, not confirmed by owner',
@@ -575,7 +573,7 @@ describe('seal verify --handshake against the reader fixtures', () => {
         },
       ],
     });
-    expect(confirmed[0]).toBe('level none, Service SEAL');
+    expect(confirmed[0]).toBe('level none');
     expect(confirmed).toContain(
       'wallet changes in 30 days 1, last on 2026-09-30, confirmed by owner',
     );

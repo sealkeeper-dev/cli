@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { EventPayload, EventType } from '@sealkeeper/schema';
 import { describe, expect, it } from 'vitest';
 import {
+  CONTENT_LEAVES,
   commonFields,
   describeTaxonomy,
   isSent,
@@ -91,13 +92,14 @@ describe('describeTaxonomy', () => {
         .join(', ');
       expect(readme).toContain(`| \`${row.type}\` | ${fields} |`);
     }
-    expect(readme).toContain(
-      NEVER_LEAVES.replace('this machine', 'your machine'),
+    const list = CONTENT_LEAVES.map((line) => `- ${line}`).join('\n');
+    expect(readme.replaceAll('`', '')).toContain(
+      `${NEVER_LEAVES}\n\n${list}\n`,
     );
   });
 
-  it('ends with what never leaves and uses no em-dash', () => {
-    expect(text.endsWith(NEVER_LEAVES)).toBe(true);
-    expect(text).not.toContain('—');
+  it('ends with what stays and each kind of content that leaves', () => {
+    const list = CONTENT_LEAVES.map((line) => `- ${line}`).join('\n');
+    expect(text.endsWith(`${NEVER_LEAVES}\n${list}`)).toBe(true);
   });
 });

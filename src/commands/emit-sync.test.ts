@@ -46,6 +46,7 @@ import {
 } from '../log.js';
 import { createProgram } from '../program.js';
 import { MAX_RATE_LIMIT_WAIT_SEC } from '../sync.js';
+import { WIRE_FORM } from '../taxonomy.js';
 
 const API_URL = 'https://api.test';
 
@@ -446,7 +447,7 @@ describe('emit and sync', () => {
       const [event] = await logged();
       expect(out).toBe(`${event?.event_id}\n`);
       expect(event?.version).toBe('0.1.0');
-      expect(err).toContain('run npx sealkeeper init');
+      expect(err).toContain('run sealkeeper init');
       expect(err.trim().split('\n')).toHaveLength(1);
     });
 
@@ -464,7 +465,7 @@ describe('emit and sync', () => {
       expect(code).toBe(0);
       expect(out).toMatch(/^[0-9a-f-]{36}\n$/);
       expect(err).toBe(
-        'warning: sync did not finish, 3 events pending, run npx sealkeeper sync\n',
+        'warning: sync did not finish, 3 events pending, run sealkeeper sync\n',
       );
       expect(await countPending()).toBe(3);
     });
@@ -1116,7 +1117,7 @@ describe('emit and sync', () => {
       );
       expect(code).toBe(0);
       expect(err).toBe(
-        'warning: sync did not finish, 1 event pending, run npx sealkeeper sync\n',
+        'warning: sync did not finish, 1 event pending, run sealkeeper sync\n',
       );
       expect((await readCursor()).lastAcked).toBeNull();
       expect(await countPending()).toBe(1);
@@ -1520,7 +1521,7 @@ describe('emit and sync', () => {
       server.reply = () => apiError(401, 'unknown_agent');
       const { code, err } = await api('sync');
       expect(code).toBe(1);
-      expect(err).toContain('run npx sealkeeper init');
+      expect(err).toContain('run sealkeeper init');
       expect(err).toContain('2 events pending');
       expect((await readCursor()).lastAcked).toBeNull();
     });
@@ -1587,14 +1588,12 @@ describe('emit and sync', () => {
     it('without config exits 1', async () => {
       const { code, err } = await api('sync');
       expect(code).toBe(1);
-      expect(err).toBe('not initialised, run npx sealkeeper init\n');
+      expect(err).toBe('not initialised, run sealkeeper init\n');
     });
   });
 
   describe('before the first confirmed sync', () => {
     const today = () => new Date().toISOString().slice(0, 10);
-    const WIRE =
-      'Each event is sent as exactly this JSON wrapped in a signature from your agent key, and nothing else.';
 
     it('emit does not call fetch and prints one waiting line', async () => {
       await initialise('1.2.0', 'unset');
@@ -1615,7 +1614,7 @@ describe('emit and sync', () => {
       expect(code).toBe(0);
       expect(out).toMatch(/^[0-9a-f-]{36}\n$/);
       expect(err).toBe(
-        '2 events wait in the local log with automatic sync off, npx sealkeeper sync reviews and sends them.\n',
+        '2 events wait in the local log with automatic sync off, sealkeeper sync reviews and sends them.\n',
       );
       expect(calls).toBe(0);
       expect(await countPending()).toBe(2);
@@ -1631,7 +1630,7 @@ describe('emit and sync', () => {
         '{"session_id":"s1"}',
       );
       expect(err).toBe(
-        '1 event waits in the local log with automatic sync off, npx sealkeeper sync reviews and sends it.\n',
+        '1 event waits in the local log with automatic sync off, sealkeeper sync reviews and sends it.\n',
       );
     });
 
@@ -1647,7 +1646,7 @@ describe('emit and sync', () => {
         JSON.stringify(events[1]),
         '',
         '2 events pending, nothing sent yet.',
-        WIRE,
+        WIRE_FORM,
         "Beside them goes the agent's fingerprint, SHA-256 hashes only. No model name goes, since no adapter read one.",
         '',
       ]);
@@ -1703,12 +1702,12 @@ describe('emit and sync', () => {
       expect(code).toBe(0);
       expect(input.asked).toBe(1);
       expect(out).toContain(JSON.stringify(events[0]));
-      expect(out).toContain(WIRE);
+      expect(out).toContain(WIRE_FORM);
       expect(out.endsWith('accepted 2, duplicates 0\n')).toBe(true);
       expect(err).toContain(
         'send these 2 events now and turn on automatic sync for future events? [y/N] ',
       );
-      expect(err).toContain('npx sealkeeper config auto-sync off');
+      expect(err).toContain('sealkeeper config auto-sync off');
       expect(server.batches).toEqual([events]);
       expect((await readConfig())?.autoSync).toBe(true);
     });
@@ -1780,7 +1779,7 @@ describe('emit and sync', () => {
       expect(code).toBe(1);
       expect(input.asked).toBe(0);
       expect(out).toContain(JSON.stringify(events[1]));
-      expect(err).toContain('npx sealkeeper sync --yes');
+      expect(err).toContain('sealkeeper sync --yes');
       expect(server.batches).toEqual([]);
       expect((await readCursor()).lastAcked).toBeNull();
       expect((await readConfig())?.autoSync).toBeUndefined();
@@ -1810,7 +1809,7 @@ describe('emit and sync', () => {
         skipped: 0,
         dropped: 0,
       });
-      expect(err).toContain(WIRE);
+      expect(err).toContain(WIRE_FORM);
     });
 
     it('after the first confirmed sync emit syncs on its own', async () => {
@@ -1911,7 +1910,7 @@ describe('emit and sync', () => {
         '{"session_id":"s1"}',
       );
       expect(err).toBe(
-        '1 event waits in the local log with automatic sync off, npx sealkeeper sync reviews and sends it.\n',
+        '1 event waits in the local log with automatic sync off, sealkeeper sync reviews and sends it.\n',
       );
       expect(server.batches).toEqual([]);
     });

@@ -29,7 +29,7 @@ import {
   sealCheckAtMs,
   sealCheckLines,
   sealIssuer,
-  sealKindName,
+  sealKind,
 } from '../seal.js';
 import { configApiUrl } from './check.js';
 import type { SealDeps } from './seal.js';
@@ -52,7 +52,7 @@ const EXIT_NO_NONCE = 4;
 export const SERVICE_HANDSHAKE: HandshakeLine = {
   json: { valid: false, reason: 'service' },
   lines: [
-    'handshake refused: a service has no SealKeeper key to prove, so a handshake is only checked beside an Agent SEAL',
+    "handshake refused: a service has no SealKeeper key to prove, so a handshake is only checked beside an agent's SEAL",
   ],
 };
 
@@ -176,7 +176,7 @@ export function register(parent: Command, deps: SealDeps): Command {
 
       // The kind is read from the payload only once the signature checked
       // out.
-      const kind = result.valid ? sealKindName(result.payload) : null;
+      const kind = result.valid ? sealKind(result.payload) : null;
 
       // The handshake beside a valid SEAL. A SEAL before version 3 carries
       // no fingerprint, and one before version 6 none of the routine's, so
@@ -184,7 +184,7 @@ export function register(parent: Command, deps: SealDeps): Command {
       // paired with where the keys came from (recordApiUrl), which --keys
       // and --offline never fetch.
       let handshake: HandshakeLine | null = null;
-      if (kind === 'Service SEAL' && options.handshake !== undefined) {
+      if (kind === 'service' && options.handshake !== undefined) {
         handshake = SERVICE_HANDSHAKE;
       } else if (result.valid && options.handshake !== undefined) {
         const fetchesNothing =

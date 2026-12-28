@@ -296,9 +296,7 @@ describe('hook claude-code', () => {
       vi.restoreAllMocks();
     }
     expect(out).toBe('');
-    expect(err).toBe(
-      'sealkeeper: sync did not finish, run npx sealkeeper sync\n',
-    );
+    expect(err).toBe('sealkeeper: sync did not finish, run sealkeeper sync\n');
     expect(await countPending(paths(home))).toBe(1);
   });
 
@@ -436,9 +434,7 @@ describe('hook claude-code', () => {
     // plus one request timeout.
     expect(took).toBeGreaterThanOrEqual(1_900);
     expect(took).toBeLessThan(5_000);
-    expect(err).toBe(
-      'sealkeeper: sync did not finish, run npx sealkeeper sync\n',
-    );
+    expect(err).toBe('sealkeeper: sync did not finish, run sealkeeper sync\n');
     expect(await countPending(paths(home))).toBe(2);
   }, 15_000);
 

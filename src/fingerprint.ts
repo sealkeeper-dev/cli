@@ -25,7 +25,7 @@
 // - claude-code, written by the SessionStart and SessionEnd hooks from the
 //   folder Claude Code runs in, see fingerprint-claude-code.ts.
 // - mastra and openclaw, written by the adapters in the agent's own process
-//   as they see a change (observeParts).
+//   as they see a change, and again while they keep working (observeParts).
 // - claude-code-routine and openclaw-routine, written by a routine run on
 //   Claude Code or OpenClaw with the model its runtime reported, the version
 //   of the runtime it starts and its empty tool set (routine-run.ts), and read
@@ -262,7 +262,8 @@ export async function readSource(
 // Writes what an in-process adapter or a routine run observed. A part given
 // replaces the last one written for that source, and a part left out keeps
 // it, so a new process that has not run a model step yet keeps the model
-// set the last one saw. Called only when an observation changes.
+// set the last one saw. Called when an observation changes, and by a process
+// whose last write is old, see fingerprint-observer.ts.
 export async function observeParts(
   adapter: FingerprintSource,
   parts: ObservedParts,

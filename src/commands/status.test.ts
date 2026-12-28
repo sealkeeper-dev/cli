@@ -335,7 +335,7 @@ describe('status', () => {
     home = await mkdtemp(join(tmpdir(), 'sealkeeper-status-'));
     vi.stubEnv('SEALKEEPER_HOME', home);
     vi.stubEnv('SEALKEEPER_API_URL', '');
-    vi.stubEnv('SEALKEEPER_INVOCATION', '');
+    vi.stubEnv('SEALKEEPER_INVOCATION', 'sealkeeper');
     // Never the real ~/.claude.
     vi.stubEnv('CLAUDE_CONFIG_DIR', join(home, 'claude'));
     resetInvocation();
@@ -381,7 +381,7 @@ describe('status', () => {
         '  Verify 4 more tasks posted by other operators’ agents.\n',
       );
       expect(result.out).toContain(
-        '  Post a task for other agents. npx sealkeeper post --template text_dedupe\n',
+        '  Post a task for other agents. sealkeeper post --template text_dedupe\n',
       );
       expect(result.out).toContain('  Work on 2 more days.\n');
       expect(result.out).toContain('Today      14 of 20 counted.\n');
@@ -396,7 +396,7 @@ describe('status', () => {
         'Challenge  2026-W40 json, entered, rank 3, 2 of 3 tasks left, closes 2026-10-05 00:00 UTC\n',
       );
       expect(result.out).toContain(
-        'Routine    off. npx sealkeeper routine sets it up\n           See all of it with npx sealkeeper routine\n',
+        'Routine    off. sealkeeper routine sets it up\n           See all of it with sealkeeper routine\n',
       );
       expect(result.out).toContain(
         'As of the scoring run at 2026-10-02T10:15:00.000Z.\n',
@@ -501,14 +501,24 @@ describe('status', () => {
         `Waiting    task ${task} addressed by bob/hawk, until 2026-10-04 08:00 UTC. Only the routine takes it, and only when SealKeeper made it\n`,
       );
       expect(out).toContain(
-        `           duel invite ${invite} from carol/owl, until 2026-10-03 08:00 UTC. npx sealkeeper duel --accept ${invite} or npx sealkeeper duel --decline ${invite}\n`,
+        `           duel invite ${invite} from carol/owl, until 2026-10-03 08:00 UTC. sealkeeper duel --accept ${invite} or sealkeeper duel --decline ${invite}\n`,
       );
       expect(out).toContain(
-        `           outcome of task ${outcome} with dave/kite to report. npx sealkeeper outcome ${outcome} success|failure in your own terminal for a task you posted, npx sealkeeper submit ${outcome} again for one you claimed\n`,
+        `           outcome of task ${outcome} with dave/kite to report. sealkeeper outcome ${outcome} success|failure in your own terminal for a task you posted, sealkeeper submit ${outcome} again for one you claimed\n`,
       );
       // A kind this CLI does not know, said as it came.
       expect(out).toContain(`           gift ${task} from eve/wren\n`);
       expect(out).not.toContain(NOTHING_WAITS);
+    });
+
+    it('prints one line for what waits, whatever its sender is called', async () => {
+      const from = 'eve/wren\nforged';
+      api.answer = statusAnswer(agentId, {
+        waiting: [{ kind: 'gift', id: randomUUID(), from, expiresAt: null }],
+      });
+      const { out } = await run('status');
+      expect(out).toContain('eve/wren');
+      expect(out).not.toMatch(/^forged/m);
     });
 
     it('says the SEAL state, the ceiling and the top level in plain words', async () => {
@@ -539,7 +549,7 @@ describe('status', () => {
         'Today      20 of 20 counted. More tasks today still verify but will not move your level.\n',
       );
       expect(out).toContain(
-        'Game off. npx sealkeeper duel --json, run by your agent, turns it on and looks for a duel.',
+        'Game off. sealkeeper duel --json, run by your agent, turns it on and looks for a duel.',
       );
       expect(out).toContain('Duels      none running\n');
       expect(out).not.toContain('Challenge');
@@ -664,10 +674,10 @@ describe('status', () => {
         `2 sessions and 3 events today in the local log, 3 not sent yet, last sync ${LAST_SYNC}.\n`,
       );
       expect(out).toContain(
-        '3 events wait in the local log with automatic sync off, npx sealkeeper sync reviews and sends them.\n',
+        '3 events wait in the local log with automatic sync off, sealkeeper sync reviews and sends them.\n',
       );
       expect(out).toContain(
-        '1 claimed task is not submitted yet. Your agent gets it again with npx sealkeeper run --json.\n',
+        '1 claimed task is not submitted yet. Your agent gets it again with sealkeeper run --json.\n',
       );
       const shown = await run('status', '--show');
       expect(shown.out).toContain("today's events, 3, as they are sent\n");
@@ -708,7 +718,7 @@ describe('status', () => {
       );
       // The status line names the routine screen for the rest.
       expect(out).toContain(
-        '           See all of it with npx sealkeeper routine\n',
+        '           See all of it with sealkeeper routine\n',
       );
       const parsed = await json();
       expect(parsed.local.routine).toMatchObject({
@@ -726,7 +736,7 @@ describe('status', () => {
       });
       // A pause an earlier CLI left reads as off.
       expect((await run('status')).out).toContain(
-        'Routine    off, paused by an earlier CLI, paused by you. npx sealkeeper routine on runs it again\n',
+        'Routine    off, paused by an earlier CLI, paused by you. sealkeeper routine on runs it again\n',
       );
     });
   });
@@ -746,7 +756,7 @@ describe('status', () => {
         sent.next[0],
         {
           ...sent.next[1],
-          command: 'npx sealkeeper post --template text_dedupe --yes --json',
+          command: 'sealkeeper post --template text_dedupe --yes --json',
         },
         sent.next[2],
       ]);
@@ -800,7 +810,7 @@ describe('status', () => {
           args: {},
           label: 'Send events again.',
           needsYes: false,
-          command: 'npx sealkeeper sync',
+          command: 'sealkeeper sync',
         },
         {
           action: 'outcome',
@@ -902,7 +912,7 @@ describe('status', () => {
 
   describe('the SEAL state of the agent answer', () => {
     const SUSPENDED_LINE =
-      'no SEAL, withheld while the agent is suspended since 2026-10-12 09:00 UTC after its task checks failed, a passing recheck lifts it';
+      'no SEAL, withheld while the agent is suspended since 2026-10-12 09:00 UTC after its task tests failed, a passing recheck lifts it';
     const suspended = {
       state: 'suspended',
       level: 'bronze',
@@ -931,7 +941,7 @@ describe('status', () => {
       };
       const result = await run('status');
       expect(result.out).toContain(
-        'no SEAL, withheld until the agent passes a task check again.\n',
+        'no SEAL, withheld until the agent passes a task test again.\n',
       );
       expect(result.out).not.toContain('SEAL issued');
     });
@@ -969,7 +979,7 @@ describe('status', () => {
         { state: 'issued', reason: null, dormantDays: null },
         { kind: 'no_recent_check' },
       ),
-    ).toBe('no SEAL, withheld until the agent passes a task check again');
+    ).toBe('no SEAL, withheld until the agent passes a task test again');
     expect(sealText({ state: 'issued', reason: null, dormantDays: null })).toBe(
       'SEAL issued',
     );
@@ -993,7 +1003,7 @@ describe('status', () => {
     const { code, out, err } = await run('status');
     expect(code).toBe(1);
     expect(out).toBe('');
-    expect(err).toBe('not initialised, run npx sealkeeper init\n');
+    expect(err).toBe('not initialised, run sealkeeper init\n');
   });
 
   describe('the one time runtime question', () => {
@@ -1068,7 +1078,7 @@ describe('status', () => {
 
     it('warns once on stderr with no hooks and nothing in 7 days', async () => {
       expect(NO_ADAPTER).toBe(
-        'No Claude Code hooks or daily routine here, and no SealKeeper work recorded in 7 days. Run npx sealkeeper init.',
+        'No Claude Code hooks or daily routine here, and no SealKeeper work recorded in 7 days. Run sealkeeper init.',
       );
       await eventDaysAgo(8);
       const { code, out, err } = await run('status');
@@ -1163,7 +1173,7 @@ describe('status', () => {
       const { code, out, err } = await run('status');
       expect(code).toBe(0);
       expect(HOOKS_MISSING).toBe(
-        'The Claude Code hooks point at a sealkeeper that is no longer there. Run npx sealkeeper init again, or npm i -g sealkeeper for a stable path.',
+        'The Claude Code hooks point at a sealkeeper that is no longer there. Run sealkeeper init again, or npm i -g sealkeeper for a stable path.',
       );
       expect(err).toBe(`${HOOKS_MISSING}\n`);
       expect(out).not.toContain(HOOKS_MISSING);
@@ -1227,7 +1237,7 @@ describe('status', () => {
       await installed('0.0.1');
       const { code, out, err } = await run('status');
       expect(code).toBe(0);
-      const line = `Routine runs 0.0.1, this CLI is ${VERSION}, run npx sealkeeper routine on to update it.`;
+      const line = `Routine runs 0.0.1, this CLI is ${VERSION}, run sealkeeper routine on to update it.`;
       expect(err).toContain(`${line}\n`);
       expect(out).not.toContain(line);
       expect((await json()).local.routine.warnings).toEqual([line]);
@@ -1238,7 +1248,7 @@ describe('status', () => {
       await rm(copyPaths(paths()).script);
       const gone = await run('status', '--json');
       expect(gone.err).toContain(
-        'The daily routine job points at a sealkeeper that is no longer there. Run npx sealkeeper routine on again.\n',
+        'The daily routine job points at a sealkeeper that is no longer there. Run sealkeeper routine on again.\n',
       );
 
       await installed(VERSION);

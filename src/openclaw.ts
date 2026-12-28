@@ -82,7 +82,8 @@ function register(api: OpenClawPluginApiLike): void {
       try {
         const raw = field(event, 'model');
         const model = toolNameOf(raw);
-        // Written only the first time this process sees the id.
+        // Written the first time this process sees the id, and again when
+        // its last write is old.
         if (model !== null) void observer.model(model, modelNameOf(raw));
       } catch {
         // Skipped.

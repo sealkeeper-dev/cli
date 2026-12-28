@@ -6,6 +6,7 @@ import {
   WELL_KNOWN_PATH,
 } from '@sealkeeper/schema';
 import type { z } from 'zod';
+import { readCapped } from './a2a-client.js';
 import {
   DEFAULT_API_URL,
   INSECURE_API_URL,
@@ -169,6 +170,9 @@ export type RequestOptions = {
   // Sent as the Prefer header, which asks a write that answers 204 for a
   // body instead.
   prefer?: string;
+  // The most bytes of the answer's body that are read. A larger answer is
+  // refused as soon as it passes them. No limit when left out.
+  maxBytes?: number;
 };
 
 // The routes an operator key goes to, the owner routes under /v1/me and
@@ -322,6 +326,7 @@ export function createApiClient(options: {
       timeoutMs: timeout,
       operatorKey,
       prefer,
+      maxBytes,
     }: RequestOptions = {},
   ): Promise<RawResponse> {
     if (!isSecureApiUrl(apiUrl)) {
@@ -380,10 +385,24 @@ export function createApiClient(options: {
     serverDate = httpDate(res.headers.get('Date'));
     if (isRedirect(res.status)) throw redirectError(apiUrl, path, res);
     let json: unknown;
+    let over = false;
     try {
-      json = await res.json();
+      if (maxBytes === undefined) {
+        json = await res.json();
+      } else {
+        const text = await readCapped(res, maxBytes);
+        if (text === null) over = true;
+        else json = JSON.parse(text);
+      }
     } catch {
       json = undefined;
+    }
+    if (over) {
+      throw new ApiError(
+        res.status,
+        'answer_too_large',
+        `the answer of the SealKeeper API is larger than ${maxBytes} bytes`,
+      );
     }
     return { status: res.status, json, headers: res.headers };
   }

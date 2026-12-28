@@ -25,9 +25,10 @@ import { versionInOutput } from './fingerprint-content.js';
 
 // The agent of a routine run. The routine puts one question to one agent and
 // takes its answer back as text, a task's spec to solve or a submission to
-// judge, see routine-prompt.ts. The agent has no tools, so whatever a spec
-// written by another operator says, it can run nothing, read nothing and write
-// nothing. The CLI writes and submits the text it answers.
+// judge, see routine-prompt.ts. The agent has no tools and its prompt attaches
+// no file (claudeEnv here, asData there), so whatever a spec written by
+// another operator says, it can run nothing, read nothing and write nothing.
+// The CLI writes and submits the text it answers.
 //
 // AgentRuntime is that one question, the one seam every runtime fills. It holds
 // no routine rules, the API decides every step (routine-run.ts). For Claude
@@ -74,7 +75,7 @@ export function claudeCodeRuntime(o: {
           args: claudeArgs(),
           input: question.prompt,
           cwd: o.cwd,
-          env: o.env,
+          env: claudeEnv(o.env),
           timeoutMs: question.timeoutMs,
           tokenCap: question.tokenCap,
           transcript: o.transcript ?? null,
@@ -582,6 +583,13 @@ export function claudeArgs(): string[] {
     '--tools',
     '',
   ];
+}
+
+// The environment claude -p starts with, env and one variable more. With it
+// Claude Code attaches no file for an @ followed by a path in the prompt.
+// That attaching is no tool call, so --tools '' does not stop it.
+export function claudeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...env, CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1' };
 }
 
 // The absolute path of a program on PATH, or null. Checked on disk, never

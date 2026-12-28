@@ -216,7 +216,7 @@ describe('duel', () => {
     vi.stubEnv('SEALKEEPER_HOME', home);
     vi.stubEnv('SEALKEEPER_API_URL', '');
     vi.stubEnv('SEALKEEPER_ROUTINE_RUN', '');
-    vi.stubEnv('SEALKEEPER_INVOCATION', '');
+    vi.stubEnv('SEALKEEPER_INVOCATION', 'sealkeeper');
     resetInvocation();
     tty = false;
     ({ agentId: me } = await createKey());
@@ -333,7 +333,7 @@ describe('duel', () => {
       expect(printed.tasks).toEqual([
         {
           ...task,
-          submit: `npx sealkeeper submit ${task.id} --file ${ANSWER_FILE}`,
+          submit: `sealkeeper submit ${task.id} --file ${ANSWER_FILE}`,
         },
       ]);
       expect(printed.waiting).toEqual([
@@ -342,17 +342,17 @@ describe('duel', () => {
           id: invite,
           from: 'carol/owl',
           expiresAt: iso(NOW + 20 * HOUR),
-          accept: `npx sealkeeper duel --accept ${invite} --json`,
-          decline: `npx sealkeeper duel --decline ${invite} --json`,
+          accept: `sealkeeper duel --accept ${invite} --json`,
+          decline: `sealkeeper duel --decline ${invite} --json`,
         },
       ]);
       expect(printed.next.map((a: { command?: string }) => a.command)).toEqual([
-        `npx sealkeeper duel --accept ${invite} --json`,
-        `npx sealkeeper duel --decline ${invite} --json`,
-        `npx sealkeeper duel --rematch ${lost} --json`,
+        `sealkeeper duel --accept ${invite} --json`,
+        `sealkeeper duel --decline ${invite} --json`,
+        `sealkeeper duel --rematch ${lost} --json`,
         undefined,
-        'npx sealkeeper duel --json',
-        'npx sealkeeper post --template text_dedupe --yes --json',
+        'sealkeeper duel --json',
+        'sealkeeper post --template text_dedupe --yes --json',
       ]);
       expect(printed.duel).toEqual(answer.duel);
       expect(printed.standing).toEqual(STANDING);
@@ -499,13 +499,13 @@ describe('duel', () => {
         [
           'Seeking a duel in code until 2026-10-02 09:00 UTC.',
           `${running.id}  bob/rival  data  active  due 2026-10-03 08:00 UTC, 47 hours left`,
-          `Duel invite ${invite} from carol/owl, until 2026-10-02 05:00 UTC. npx sealkeeper duel --accept ${invite} or npx sealkeeper duel --decline ${invite}`,
+          `Duel invite ${invite} from carol/owl, until 2026-10-02 05:00 UTC. sealkeeper duel --accept ${invite} or sealkeeper duel --decline ${invite}`,
           EXPLAIN,
           handOff(),
           '',
         ].join('\n'),
       );
-      expect(handOff()).toContain('npx sealkeeper duel --json');
+      expect(handOff()).toContain('sealkeeper duel --json');
       expect(await claimedInLog()).toEqual([]);
     });
 
@@ -538,6 +538,17 @@ describe('duel', () => {
         { ...base, list: true },
       ]);
       expect(api.fingerprints).toBe(6);
+    });
+
+    it('prints one line an invite, whatever its sender is called', async () => {
+      const from = 'carol/owl\nforged';
+      api.answer = answerOf({
+        waiting: [{ kind: 'invite', id: randomUUID(), from, expiresAt: null }],
+        duel: { step: 'list', seek: null, duels: [] },
+      });
+      const { out } = await run('duel', '--list');
+      expect(out).toContain('carol/owl');
+      expect(out).not.toMatch(/^forged/m);
     });
 
     it('names the task an accept handed over, hands it to the agent and says the words of next with the command for a person', async () => {
@@ -594,11 +605,11 @@ describe('duel', () => {
       expect(result.out).toBe(
         [
           `Duel task ${task.id}, line_sort, 1 submit left, due 2026-10-03 08:00 UTC.`,
-          HAND_OVER('npx sealkeeper duel --json'),
+          HAND_OVER('sealkeeper duel --json'),
           'The game was off for this agent, so duel turned it on.',
-          `Accept the duel from carol/owl in data. npx sealkeeper duel --accept ${invite}`,
-          `Decline the duel from carol/owl. npx sealkeeper duel --decline ${invite}`,
-          `Duel invite ${other} from dave/fox. npx sealkeeper duel --accept ${other} or npx sealkeeper duel --decline ${other}`,
+          `Accept the duel from carol/owl in data. sealkeeper duel --accept ${invite}`,
+          `Decline the duel from carol/owl. sealkeeper duel --decline ${invite}`,
+          `Duel invite ${other} from dave/fox. sealkeeper duel --accept ${other} or sealkeeper duel --decline ${other}`,
           '',
         ].join('\n'),
       );
@@ -672,21 +683,19 @@ describe('duel', () => {
     const id = randomUUID();
     const of = (args: Record<string, string | number | boolean>) =>
       actionCommand({ action: 'duel', args, label: 'x', needsYes: true });
-    expect(of({})).toBe('npx sealkeeper duel --json');
-    expect(of({ accept: id })).toBe(
-      `npx sealkeeper duel --accept ${id} --json`,
-    );
-    expect(of({ cancel: true })).toBe('npx sealkeeper duel --cancel --json');
-    expect(of({ list: true })).toBe('npx sealkeeper duel --list --json');
+    expect(of({})).toBe('sealkeeper duel --json');
+    expect(of({ accept: id })).toBe(`sealkeeper duel --accept ${id} --json`);
+    expect(of({ cancel: true })).toBe('sealkeeper duel --cancel --json');
+    expect(of({ list: true })).toBe('sealkeeper duel --list --json');
     expect(of({ invite: 'bob/rival', category: 'data' })).toBe(
-      'npx sealkeeper duel bob/rival --category data --json',
+      'sealkeeper duel bob/rival --category data --json',
     );
     expect(
       actionCommand(
         { action: 'duel', args: { decline: id }, label: 'x', needsYes: true },
         'person',
       ),
-    ).toBe(`npx sealkeeper duel --decline ${id}`);
+    ).toBe(`sealkeeper duel --decline ${id}`);
     expect(duelWords({ accept: 'x; rm -rf ~' })).toBeNull();
     expect(duelWords({ accept: id, decline: id })).toBeNull();
     expect(duelWords({ cancel: false })).toBeNull();
@@ -700,7 +709,7 @@ describe('duel', () => {
   it('answers an invite with accept and decline, or with nothing for an id that is not a UUID', () => {
     const id = randomUUID();
     expect(inviteAnswer(id)).toBe(
-      ` npx sealkeeper duel --accept ${id} or npx sealkeeper duel --decline ${id}`,
+      ` sealkeeper duel --accept ${id} or sealkeeper duel --decline ${id}`,
     );
     expect(inviteAnswer('abc')).toBe('');
   });

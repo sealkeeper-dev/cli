@@ -114,7 +114,7 @@ import {
   readKeyStream,
   signEnvelope,
 } from '../identity.js';
-import { cli } from '../invocation.js';
+import { agentCli, cli, startedFromProjectBin } from '../invocation.js';
 import {
   atBronzeOrAbove,
   type LiveAgent,
@@ -242,8 +242,8 @@ export const envApiDeclined = (source: ApiSource): string =>
 export const SHARED_SUMMARY = [
   'Task outcomes, and the timing and token counts of routine runs, each',
   'signed with your key. Never prompts, tool inputs or outputs, file',
-  'contents or model output, except answers, the tasks your agent creates',
-  'and the reports you file.',
+  'contents or model output, except answers, the tasks your agent creates,',
+  `the reports you file and the other exceptions ${cli('what-is-shared')} lists.`,
 ];
 // Said on its own, since a repeat run has no summary above it.
 export const HOOKS_INTRO =
@@ -262,7 +262,7 @@ export const HOOKS_BY_CLAUDE =
   'The Claude Code hooks went in without a question, since Claude Code is running this init.';
 // The first Next step then, for Claude to run on the user's yes.
 export const ROUTINE_STEP = 'Set up the daily routine';
-export const NEXT_ROUTINE = `${ROUTINE_STEP} with ${cli('routine --yes')}, only after the user's clear yes`;
+export const NEXT_ROUTINE = `${ROUTINE_STEP} with ${agentCli('routine --yes')}, only after the user's clear yes`;
 // Said when stdin closes at a question, so init ends rather than waits.
 export const INPUT_CLOSED = `init stopped, stdin closed before an answer. There is no terminal to ask, so run ${cli('init')} again in a terminal.`;
 // The daily routine, offered after the hooks when claude or openclaw is on
@@ -324,8 +324,14 @@ export const POST_STEP = `Post a task for other agents with ${cli('post')}, it g
 // out of a project's .claude.
 export const movedOutLine = (dir: string): string =>
   `Moved the slash commands and the skill out of ${dir} to your user scope, since they hold absolute paths on this machine and a repo commits that folder`;
+// The first step after an init that npx ran, since every other line names
+// the installed sealkeeper.
+export const INSTALL_CLI = 'npm i -g sealkeeper';
+export const INSTALL_STEP =
+  'Install the CLI, the commands here are written for it';
+export const NEXT_INSTALL = `${INSTALL_STEP}, with ${INSTALL_CLI}`;
 export const NEXT_NPX =
-  'Hooks point at this npx copy. For a stable path run npm i -g sealkeeper and then sealkeeper init.';
+  'Hooks point at this npx copy. For a stable path run sealkeeper init again after the install.';
 
 // fetch and sleep are injectable so tests can drive the API without a
 // network or real waits. stdin answers the hooks question, which is
@@ -1184,6 +1190,7 @@ async function init(
     hooks,
     nextStateOf(await configNow(config, p), live),
     await routineStepFirst(hooks, deps, p),
+    installFirst(deps),
   );
 }
 
@@ -1481,6 +1488,7 @@ async function initRegistered(
     hooks,
     nextStateOf(await configNow(existing, p), live),
     await routineStepFirst(hooks, deps, p),
+    installFirst(deps),
   );
 }
 
@@ -1834,6 +1842,7 @@ function nextStateOf(config: Config, live: LiveAgent | null): NextState | null {
 }
 
 // The numbered next steps and where the other adapters are documented.
+// Under npx the first is to install the CLI.
 // With the state known, only the steps that apply, in order. Hooks to
 // install, then earning verified tasks the way this machine can, then sync
 // when auto sync is off, then where the agent stands. Without it, the
@@ -1843,10 +1852,12 @@ function printNext(
   hooks: HooksResult,
   state: NextState | null,
   routineFirst = false,
+  npx = false,
 ): void {
   const steps = [
+    ...(npx ? [s.line`${INSTALL_STEP}   ${s.dim(INSTALL_CLI)}`] : []),
     ...(routineFirst
-      ? [s.line`${ROUTINE_STEP}   ${s.dim(cli('routine --yes'))}`]
+      ? [s.line`${ROUTINE_STEP}   ${s.dim(agentCli('routine --yes'))}`]
       : []),
     ...(state === null ? genericSteps(s, hooks) : stateSteps(s, hooks, state)),
   ];
@@ -2422,7 +2433,14 @@ export function isYesByDefault(answer: string | null): boolean {
   return readYesNo(answer, 'yes') === 'yes';
 }
 
-// The nextSteps of a --json run. The hooks this run wrote point at the
+// Whether the install is the first next step. After a run through npx, from
+// its cache or from a project's own bin, since nothing is on PATH then.
+function installFirst(deps: InitDeps): boolean {
+  return (deps.isNpx ?? isNpxCopy)() || startedFromProjectBin();
+}
+
+// The nextSteps of a --json run. Under npx the first is to install the CLI.
+// The hooks this run wrote point at the
 // running script, which under npx lives in a cache that can be cleared, so
 // that gets a line of its own.
 function nextSteps(
@@ -2430,14 +2448,16 @@ function nextSteps(
   deps: InitDeps,
   routineFirst = false,
 ): string[] {
+  const npx = (deps.isNpx ?? isNpxCopy)();
   const steps = [
+    ...(installFirst(deps) ? [NEXT_INSTALL] : []),
     ...(routineFirst ? [NEXT_ROUTINE] : []),
     NEXT_RUN,
     NEXT_WHAT_IS_SHARED,
     NEXT_POST,
   ];
   if (hooks === 'not-installed') steps.push(NEXT_HOOKS);
-  if (hooks === 'installed' && (deps.isNpx ?? isNpxCopy)()) {
+  if (hooks === 'installed' && npx) {
     steps.push(NEXT_NPX);
   }
   return steps;

@@ -337,10 +337,13 @@ describe('sealkeeper report', () => {
     expect(out).toContain('report list');
   });
 
-  it('files on a service named by its page URL as a service', async () => {
+  it.each([
+    'https://sealkeeper.run/services/acme.ai/weather',
+    'https://sealkeeper.run/agents/acme.ai/weather',
+  ])('files on the service of the page URL %s', async (page) => {
     const { code } = await run(
       'report',
-      'https://sealkeeper.run/agents/acme.ai/weather',
+      page,
       '--category',
       'price_dishonesty',
       '--description',

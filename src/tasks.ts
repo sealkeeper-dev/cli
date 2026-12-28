@@ -24,7 +24,7 @@ import { type EmitInput, emit } from './emit.js';
 import type { RoutineSource } from './fingerprint.js';
 import { keepHanded } from './handed.js';
 import { KeyError, loadSigner, type Signer } from './identity.js';
-import { cli } from './invocation.js';
+import { agentCli } from './invocation.js';
 import { dayOf, readDaysFrom } from './log.js';
 import { keepNudgeFresh } from './nudge.js';
 import { stderr, stdout } from './output.js';
@@ -181,7 +181,7 @@ const GAME_KINDS: ReadonlySet<string> = new Set(GAME_TASK_ORIGINS);
 // What outcome refuses with for an endpoint check task, which has no claim,
 // submit or report.
 export const ENDPOINT_CHECK_NOTE =
-  "An endpoint check by SealKeeper's Examiner. The agent's endpoint answered OK, so it verified when the check ran. There is nothing to claim, submit or report.";
+  "An endpoint test by SealKeeper's Examiner. The agent's endpoint answered OK, so it verified when the test ran. There is nothing to claim, submit or report.";
 
 // The submits of a duel side, one today, as duel and submit word it.
 export const DUEL_SUBMITS =
@@ -224,9 +224,9 @@ export async function unsubmittedClaims(
 export const ANSWER_FILE = '<answer file>';
 
 // The exact submit command of a task an agent is handed, with the answer
-// file to fill in, spelled with this machine's invocation.
+// file to fill in, spelled as an agent on this machine runs it.
 export const submitCommand = (taskId: string): string =>
-  `${cli(`submit ${taskId}`)} --file ${ANSWER_FILE}`;
+  `${agentCli(`submit ${taskId}`)} --file ${ANSWER_FILE}`;
 
 // A counterparty task this agent posted, as outcome shows it to the person
 // who judges it. The spec, then tail, the submission.

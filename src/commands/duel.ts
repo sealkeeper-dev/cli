@@ -11,7 +11,7 @@ import { ApiError } from '../api.js';
 import { DUEL_STEP } from '../claude-code-command.js';
 import { refreshFingerprintQuietly } from '../fingerprint.js';
 import { cli } from '../invocation.js';
-import { stdout, wantsJson } from '../output.js';
+import { stdout, stdoutLine, wantsJson } from '../output.js';
 import { refusal } from '../refusal.js';
 import type { DuelAnswerResponse, DuelResponse } from '../responses.js';
 import { durationText } from '../sync.js';
@@ -162,7 +162,7 @@ export function register(
         const lines = look
           ? lookLines(answer, signer.agentId, Date.now())
           : duelLines(answer, signer.agentId, Date.now());
-        for (const line of lines) stdout(line);
+        for (const line of lines) stdoutLine(line);
       }
       await settled;
     });

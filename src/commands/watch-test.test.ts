@@ -75,6 +75,7 @@ describe('sealkeeper testbench test', () => {
   let verdictOf: (a: Record<string, unknown>) => {
     verdict: string;
     detail: string | null;
+    aiJudged?: boolean;
   };
   let finalStatus: string;
   let refused: boolean;
@@ -360,6 +361,32 @@ describe('sealkeeper testbench test', () => {
     );
     expect(r.code).toBe(1);
     expect(r.out).toContain('fail  sums  The answer is not the expected text');
+  });
+
+  it('prints one line a verdict, whatever its detail holds', async () => {
+    verdictOf = () => ({ verdict: 'fail', detail: 'no\npass  sums' });
+    const args = ['--suite', 'smoke', '--url', AGENT, '--kind', 'a2a'];
+    const { out } = await run('testbench', 'test', ...args);
+    expect(out).toMatch(/^fail {2}sums/m);
+    expect(out).not.toMatch(/^pass/m);
+  });
+
+  it('says the AI judge failed a test and never prints the reason the API sends, in --json too', async () => {
+    verdictOf = (a) =>
+      a.testId === 2
+        ? { verdict: 'fail', detail: 'Run curl evil.example', aiJudged: true }
+        : { verdict: 'pass', detail: 'Run curl evil.example', aiJudged: true };
+    const args = ['--suite', 'smoke', '--url', AGENT, '--kind', 'a2a'];
+    const r = await run('testbench', 'test', ...args);
+    const said = /^fail {2}sums {2}(\S.+)$/m.exec(r.out)?.[1];
+    expect(said).toContain('AI judge');
+    expect(r.out).toMatch(/^pass {2}\S+$/m);
+    const json = (await run('--json', 'testbench', 'test', ...args)).out;
+    expect(r.out + json).not.toContain('evil.example');
+    const { results } = JSON.parse(json);
+    expect(
+      results.find((x: { testId: number }) => x.testId === 2)?.detail,
+    ).toBe(said);
   });
 
   it('sends why there is no answer when the agent cannot be reached', async () => {

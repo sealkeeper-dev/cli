@@ -13,6 +13,7 @@ import {
   SEAL_AT_IN_FUTURE,
   SEALKEEPER_MCP_NAME,
   SEALKEEPER_MCP_PATH,
+  shownSealPayload,
   type VerifySealInput,
   WELL_KNOWN_PATH,
 } from '@sealkeeper/schema';
@@ -20,7 +21,7 @@ import type { Command } from 'commander';
 import { apiErrorOf, createApiClient, type RawResponse } from '../api.js';
 import { commandApiUrl } from '../cli-config.js';
 import { type OperatorAuth, readOperatorAuth } from '../operator-key.js';
-import { stderr, stdout } from '../output.js';
+import { stderr, stdout, withoutUnsafe } from '../output.js';
 import { McpCallAnswer, McpListAnswer } from '../responses.js';
 import {
   checkSealWith,
@@ -102,29 +103,50 @@ async function answerLine(
   }
 }
 
+// The most bytes of one answer of the API's MCP server that are read. Its
+// longest lists hold their data twice, as text and as structured content.
+export const MCP_ANSWER_MAX_BYTES = 4 * 1024 * 1024;
+
+// One request to the API's MCP server, its answer at most
+// MCP_ANSWER_MAX_BYTES and with no invisible character in it, since an agent
+// reads it.
+async function askApi(
+  message: { method: string; params?: unknown },
+  apiUrl: string,
+  fetchFn: typeof fetch,
+  operatorKey: string | undefined,
+): Promise<RawResponse> {
+  const api = createApiClient({ apiUrl, fetch: fetchFn });
+  const res = await api.request(SEALKEEPER_MCP_PATH, {
+    body: { jsonrpc: '2.0', id: 1, ...message },
+    maxBytes: MCP_ANSWER_MAX_BYTES,
+    ...(operatorKey === undefined ? {} : { operatorKey }),
+  });
+  return { ...res, json: withoutUnsafe(res.json) };
+}
+
 // A tool as the API answers it, find_agents, get_trust or one of the
 // tools the operator key opens. The call goes to the API's MCP server with
 // the arguments as the client sent them, which the API checks, and with
-// the operator key when there is one, and its result comes back as it is.
-// A failure is one line, as a tool error.
+// the operator key when there is one, and its result comes back as askApi
+// reads it. A failure is one line, as a tool error.
 async function forward(
   call: { name: string; arguments: Record<string, unknown> },
   apiUrl: string,
   fetchFn: typeof fetch,
   operatorKey: string | undefined,
 ): Promise<McpToolAnswer> {
-  const api = createApiClient({ apiUrl, fetch: fetchFn });
   let res: RawResponse;
   try {
-    res = await api.request(SEALKEEPER_MCP_PATH, {
-      body: {
-        jsonrpc: '2.0',
-        id: 1,
+    res = await askApi(
+      {
         method: 'tools/call',
         params: { name: call.name, arguments: call.arguments },
       },
-      ...(operatorKey === undefined ? {} : { operatorKey }),
-    });
+      apiUrl,
+      fetchFn,
+      operatorKey,
+    );
   } catch (error) {
     return { error: (error as Error).message };
   }
@@ -160,13 +182,9 @@ async function keyTools(
   fetchFn: typeof fetch,
   operatorKey: string,
 ): Promise<McpMoreTools | null> {
-  const api = createApiClient({ apiUrl, fetch: fetchFn });
   let res: RawResponse;
   try {
-    res = await api.request(SEALKEEPER_MCP_PATH, {
-      body: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
-      operatorKey,
-    });
+    res = await askApi({ method: 'tools/list' }, apiUrl, fetchFn, operatorKey);
   } catch (error) {
     stderr(`the tools your key opens are off, ${(error as Error).message}`);
     return null;
@@ -213,8 +231,9 @@ function keyFor(apiUrl: string, auth: OperatorAuth | null): string | undefined {
 }
 
 // verify_seal on this machine, as seal verify checks a SEAL. The data is
-// what seal verify --json prints, and the text what it prints without the
-// payload, then any line about where the keys came from.
+// what seal verify --json prints, with its card URL by shownSealPayload, and
+// the text what it prints without the payload, then any line about where the
+// keys came from.
 async function verifyLocally(
   input: VerifySealInput,
   source: { keysFile?: string; offline: boolean; apiUrl: string },
@@ -245,7 +264,7 @@ async function verifyLocally(
   }
   return {
     text: [...sealCheckLines(result, nowMs, false), ...notes].join('\n'),
-    data: result,
+    data: { ...result, payload: shownSealPayload(result.payload) },
   };
 }
 
@@ -290,8 +309,11 @@ export function register(
       let more: McpMoreTools | null | undefined;
       const server = (): McpServer => ({
         serverInfo: SERVER_INFO,
-        callTool: (call: { input: VerifySealInput }) =>
-          verifyLocally(call.input, source, all),
+        // What a verified SEAL says is handed on as an answer of the API is.
+        callTool: async (call: { input: VerifySealInput }) =>
+          withoutUnsafe(
+            await verifyLocally(call.input, source, all),
+          ) as McpToolAnswer,
         forward: (call) => forward(call, apiUrl, all.fetch, operatorKey),
         ...(more ? { more } : {}),
       });

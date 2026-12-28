@@ -21,7 +21,7 @@ import {
 } from '../api.js';
 import { cli } from '../invocation.js';
 import { findOperatorAuth, NOT_LOGGED_IN } from '../operator-key.js';
-import { stderr, stdout, wantsJson } from '../output.js';
+import { stderr, stdout, stdoutLine, wantsJson } from '../output.js';
 import {
   WatchAlertsAnswer as AlertsSchema,
   WatchTargetAnswer as TargetSchema,
@@ -160,6 +160,21 @@ function alertLine(a: WatchAlertsAnswer['items'][number]): string {
   return `${a.createdAt}  ${a.level}  ${a.kind}  ${subject}`;
 }
 
+// The page --json prints. An alert about your own Testbench item goes as
+// the API sent it. Any other alert tells of a listing on your Watchlist,
+// which someone else may own, so it keeps only the fields this CLI reads,
+// and none of the other text of the change reaches an agent that reads this
+// output.
+function alertsJson(json: unknown, data: WatchAlertsAnswer): unknown {
+  const sent = (json as { items: unknown[] }).items;
+  return {
+    ...(json as object),
+    items: data.items.map((a, i) =>
+      a.kind.startsWith('testbench_') ? sent[i] : a,
+    ),
+  };
+}
+
 // The longest head of text that fits max bytes of UTF-8, cut at a
 // character's start.
 export function cutUtf8(text: string, max: number): string {
@@ -203,6 +218,11 @@ export function answerPacker(): {
     rest: take,
   };
 }
+
+// Why a test failed when SealKeeper's AI judge said so, printed in place of
+// any reason the API sends, which may be the judge's own words.
+const AI_JUDGED_FAIL =
+  "SealKeeper's AI judge found the answer does not meet the test's rule";
 
 // The kinds of URL testbench test calls, each with the tests it runs. An
 // A2A endpoint runs skill tests, an MCP server tool tests and an x402
@@ -309,7 +329,7 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
     )
     .option(
       '--every <seconds>',
-      'how often its task check runs, 3600, 10800, 21600, 43200 or 86400 seconds for every 1, 3, 6, 12 or 24 hours',
+      'how often its task test runs, 3600, 10800, 21600, 43200 or 86400 seconds for every 1, 3, 6, 12 or 24 hours',
     )
     .action(async function (
       this: Command,
@@ -596,7 +616,8 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
           );
           for (const v of out.data.verdicts) {
             const name = names.get(v.testId) ?? null;
-            const detail = v.detail ?? null;
+            const fail = v.verdict === 'fail' ? AI_JUDGED_FAIL : null;
+            const detail = v.aiJudged ? fail : (v.detail ?? null);
             results.push({
               testId: v.testId,
               name,
@@ -604,7 +625,7 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
               detail,
             });
             if (!json) {
-              stdout(
+              stdoutLine(
                 [v.verdict, name ?? String(v.testId), detail]
                   .filter((x) => x !== null)
                   .join('  '),
@@ -725,11 +746,11 @@ export function register(parent: Command, deps: WatchDeps = {}): Command {
         throw error;
       });
       if (wantsJson(this)) {
-        stdout(JSON.stringify(json));
+        stdout(JSON.stringify(alertsJson(json, data)));
         return;
       }
       if (data.items.length === 0) stdout('no Testbench or Watchlist alerts');
-      for (const a of data.items) stdout(alertLine(a));
+      for (const a of data.items) stdoutLine(alertLine(a));
       if (data.nextCursor) {
         stdout(
           `more with ${cli(`testbench alerts --cursor ${data.nextCursor}`)}`,

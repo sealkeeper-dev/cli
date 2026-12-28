@@ -194,7 +194,7 @@ describe('run', () => {
     vi.stubEnv('SEALKEEPER_HOME', home);
     vi.stubEnv('SEALKEEPER_API_URL', '');
     vi.stubEnv('SEALKEEPER_ROUTINE_RUN', '');
-    vi.stubEnv('SEALKEEPER_INVOCATION', '');
+    vi.stubEnv('SEALKEEPER_INVOCATION', 'sealkeeper');
     // The plain form of the terminal output.
     vi.stubEnv('FORCE_COLOR', '');
     vi.stubEnv('NO_COLOR', '');
@@ -250,12 +250,12 @@ describe('run', () => {
         tasks: [
           {
             ...task,
-            submit: `npx sealkeeper submit ${task.id} --file ${ANSWER_FILE}`,
+            submit: `sealkeeper submit ${task.id} --file ${ANSWER_FILE}`,
           },
         ],
       });
       expect(submitCommand(task.id)).toBe(
-        `npx sealkeeper submit ${task.id} --file <answer file>`,
+        `sealkeeper submit ${task.id} --file <answer file>`,
       );
     });
 
@@ -340,7 +340,7 @@ describe('run', () => {
       expect(printed.next.map((a: { command?: string }) => a.command)).toEqual([
         undefined,
         undefined,
-        'npx sealkeeper post --template text_dedupe --yes --json',
+        'sealkeeper post --template text_dedupe --yes --json',
         undefined,
       ]);
       expect(printed.waiting).toEqual(
@@ -383,18 +383,16 @@ describe('run', () => {
         label: 'x',
         needsYes: true,
       });
-      expect(actionCommand(of('sync', {}))).toBe('npx sealkeeper sync');
+      expect(actionCommand(of('sync', {}))).toBe('sealkeeper sync');
       expect(actionCommand(of('sync', { all: true }))).toBeNull();
-      expect(actionCommand(of('sync', {}), 'person')).toBe(
-        'npx sealkeeper sync',
-      );
-      expect(actionCommand(of('run', {}), 'person')).toBe('npx sealkeeper run');
+      expect(actionCommand(of('sync', {}), 'person')).toBe('sealkeeper sync');
+      expect(actionCommand(of('run', {}), 'person')).toBe('sealkeeper run');
       expect(
         actionCommand(of('run', { addressed: true }), 'person'),
       ).toBeNull();
       expect(
         actionCommand(of('post', { template: 'text_dedupe' }), 'person'),
-      ).toBe('npx sealkeeper post --template text_dedupe');
+      ).toBe('sealkeeper post --template text_dedupe');
       expect(actionCommand(of('outcome', {}))).toBeNull();
     });
 
@@ -441,8 +439,18 @@ describe('run', () => {
       expect(printed.next.map((a: { command?: string }) => a.command)).toEqual([
         undefined,
         undefined,
-        'npx sealkeeper run --json',
+        'sealkeeper run --json',
       ]);
+    });
+
+    it('hands an agent the node and script of this run when nothing sets the spelling, and a person sealkeeper', () => {
+      vi.stubEnv('SEALKEEPER_INVOCATION', '');
+      resetInvocation();
+      const run = { action: 'run', args: {}, label: 'x', needsYes: true };
+      const quoted = /^"[^"]+" "[^"]+" /;
+      expect(submitCommand('1f0c')).toMatch(quoted);
+      expect(actionCommand(run as never)).toMatch(quoted);
+      expect(actionCommand(run as never, 'person')).toBe('sealkeeper run');
     });
 
     it('spells every line with the invocation of a routine run', async () => {
@@ -573,7 +581,7 @@ describe('run', () => {
       expect(result.code).toBe(1);
       expect(result.out).toBe('');
       expect(result.err).toBe(
-        'this agent is not registered, run npx sealkeeper init\n',
+        'this agent is not registered, run sealkeeper init\n',
       );
     });
 
@@ -666,13 +674,13 @@ describe('run', () => {
         'Claude Code    run /sealkeeper-run in a session',
       );
       expect(result.out).toContain(
-        'Other agents   have the agent run npx sealkeeper run --json',
+        'Other agents   have the agent run sealkeeper run --json',
       );
       expect(result.out).toContain('Level none. Next bronze.');
       // The top two steps, the labels as the API sent them, with the
       // command for a person.
       expect(result.out).toContain(
-        '  Claim 12 more seed tasks. npx sealkeeper run\n',
+        '  Claim 12 more seed tasks. sealkeeper run\n',
       );
       expect(result.out).toContain(
         '  Verify 5 more tasks posted by other operators’ agents.\n',
@@ -704,12 +712,34 @@ describe('run', () => {
       );
     });
 
+    it('prints one line a next step, whatever its label holds', async () => {
+      const label = 'Something later\nforged';
+      api.status = {
+        tasks: [],
+        waiting: [],
+        next: [{ action: 'rally', args: {}, label, needsYes: true }],
+        standing: {
+          level: 'bronze',
+          verified: 40,
+          nextLevel: null,
+          needs: null,
+        },
+        limited: null,
+        status: {
+          agent: { id: agentId, handle: 'alice/scout', version: '1.0.0' },
+        },
+      };
+      const { out } = await run('run');
+      expect(out).toContain('Something later');
+      expect(out).not.toMatch(/^\s*forged/m);
+    });
+
     it('says to run init first without the hooks, and so when the API does not say where the agent stands', async () => {
       const result = await run('run');
       expect(result.code).toBe(0);
       expect(api.runs).toEqual([]);
       expect(result.out).toContain(
-        'run npx sealkeeper init first, so /sealkeeper-run exists',
+        'run sealkeeper init first, so /sealkeeper-run exists',
       );
       expect(result.out).toContain(NO_STANDING);
     });
@@ -720,7 +750,7 @@ describe('run', () => {
       expect(api.runs).toEqual([]);
       expect(result.out).toContain(terminalClaimLine(['--anyway']));
       expect(result.out).toContain(
-        'have the agent run npx sealkeeper run --anyway --json',
+        'have the agent run sealkeeper run --anyway --json',
       );
     });
 

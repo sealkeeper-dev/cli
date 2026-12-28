@@ -390,7 +390,7 @@ describe('offerRuntime', () => {
     await offer(answeringEach(['']), 'unknown').done;
     expect(out).toEqual([]);
     expect(info[1]).toBe(
-      'runtime not set, a newer runtime change of this agent is already stored. Run npx sealkeeper agent runtime claude-code to try again.',
+      'runtime not set, a newer runtime change of this agent is already stored. Run sealkeeper agent runtime claude-code to try again.',
     );
     expect(await wasAskedRuntime(agentId)).toBe(true);
   });

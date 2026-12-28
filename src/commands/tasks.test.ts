@@ -614,7 +614,7 @@ describe('submit, release and the tasks commands', () => {
       await rm(paths().config);
       const { code, err } = await run(...args);
       expect(code).toBe(1);
-      expect(err).toBe('not initialised, run npx sealkeeper init\n');
+      expect(err).toBe('not initialised, run sealkeeper init\n');
       expect(api.requests).toEqual([]);
     });
 
@@ -622,7 +622,7 @@ describe('submit, release and the tasks commands', () => {
       await rm(paths().key);
       const { code, err } = await run('submit', randomUUID(), '--text', 'x');
       expect(code).toBe(1);
-      expect(err).toBe('no key found, run npx sealkeeper init\n');
+      expect(err).toBe('no key found, run sealkeeper init\n');
     });
   });
 
@@ -1038,13 +1038,13 @@ describe('submit, release and the tasks commands', () => {
       });
     });
 
-    it('says to run npx sealkeeper submit again when the outcome fails', async () => {
+    it('says to run sealkeeper submit again when the outcome fails', async () => {
       const task = claimed({ kind: 'counterparty' });
       api.outcomeReply = () => error(503, 'unavailable');
       const { code, err } = await run('submit', task.id, '--text', 'done');
       expect(code).toBe(1);
       expect(err).toContain('submitted, but reporting the outcome failed');
-      expect(err).toContain('Run npx sealkeeper submit again to retry');
+      expect(err).toContain('Run sealkeeper submit again to retry');
     });
 
     it('says the poster must confirm in text mode', async () => {
@@ -1362,7 +1362,7 @@ describe('submit, release and the tasks commands', () => {
       expect(out).toContain('"input": "Written by SealKeeper."');
       expect(out).toContain(`${MADE_LINE}\n`);
       expect(out).toContain(
-        `Judge it with npx sealkeeper outcome ${payload.taskId} success or failure in your own terminal within 8 hours of the submit, then SealKeeper judges it against the rubric.\n`,
+        `Judge it with sealkeeper outcome ${payload.taskId} success or failure in your own terminal within 8 hours of the submit, then SealKeeper judges it against the rubric.\n`,
       );
     });
 
@@ -1464,7 +1464,7 @@ describe('submit, release and the tasks commands', () => {
       [
         { kind: 'counterparty' } as const,
         [
-          'You judge the result. Once it is submitted, run npx sealkeeper outcome ID success or failure in your own terminal.',
+          'You judge the result. Once it is submitted, run sealkeeper outcome ID success or failure in your own terminal.',
         ],
       ],
     ])(
@@ -1577,7 +1577,7 @@ describe('submit, release and the tasks commands', () => {
       expect(code).toBe(1);
       expect(err).toBe(`${POST_RETIRED}\n`);
       expect(POST_RETIRED).toBe(
-        'nothing posted. SealKeeper makes every task from its templates, post with npx sealkeeper post --template <id>',
+        'nothing posted. SealKeeper makes every task from its templates, post with sealkeeper post --template <id>',
       );
     });
   });
@@ -1602,7 +1602,7 @@ describe('submit, release and the tasks commands', () => {
       expect(code).toBe(1);
       expect(err).toBe(`${NO_TERMINAL}\n`);
       expect(NO_TERMINAL).toBe(
-        'nothing posted. Give --template <id> with --yes. In a terminal, npx sealkeeper post with no options walks you through it',
+        'nothing posted. Give --template <id> with --yes. In a terminal, sealkeeper post with no options walks you through it',
       );
       expect(api.requests).toEqual([]);
     });
@@ -2036,7 +2036,7 @@ describe('submit, release and the tasks commands', () => {
       expect(out).toContain(JUDGED_FAILURE);
       expect(out).not.toContain(DISAGREED);
       expect(out).toContain(
-        `Run npx sealkeeper outcome ${task.id} success if you change your mind`,
+        `Run sealkeeper outcome ${task.id} success if you change your mind`,
       );
       expect(VERDICT_WINDOW_CLOSED).toBe(
         'the 8 hours after the submit in which you may judge this task have passed, so SealKeeper judges it against your rubric',
@@ -2089,7 +2089,7 @@ describe('submit, release and the tasks commands', () => {
       expect(out).toContain('outcome  failure');
       expect(out).toContain(DISAGREED);
       expect(out).toContain(
-        `Run npx sealkeeper outcome ${task.id} success if you change your mind`,
+        `Run sealkeeper outcome ${task.id} success if you change your mind`,
       );
       expect(outcomePosts()[0]?.payload).toMatchObject({ outcome: 'failure' });
       expect(api.tasks.get(task.id)?.verifiedAt).toBeNull();

@@ -635,7 +635,7 @@ const minuteUtc = (iso: string): string =>
 
 // withheld and why, in plain words, as in "withheld for cause, reason
 // fraud", "withheld while the agent is dormant, 95 days" or "withheld while
-// the agent is suspended since 2026-10-12 09:00 UTC after its task checks
+// the agent is suspended since 2026-10-12 09:00 UTC after its task tests
 // failed, a passing recheck lifts it".
 export function withheldText(withheld: SealWithheld): string {
   switch (withheld.kind) {
@@ -651,10 +651,10 @@ export function withheldText(withheld: SealWithheld): string {
     case 'suspended': {
       const since =
         withheld.since === null ? '' : ` since ${minuteUtc(withheld.since)}`;
-      return `withheld while the agent is suspended${since} after its task checks failed, a passing recheck lifts it`;
+      return `withheld while the agent is suspended${since} after its task tests failed, a passing recheck lifts it`;
     }
     case 'no_recent_check':
-      return 'withheld until the agent passes a task check again';
+      return 'withheld until the agent passes a task test again';
     case 'wallet_change':
       return 'withheld after a pay-to wallet changed to one not proven, the owner can confirm the change';
     case 'price_above':
@@ -664,7 +664,7 @@ export function withheldText(withheld: SealWithheld): string {
     case 'mcp_change':
       return "withheld while the latest change to the server's definitions is unresolved";
     case 'checking':
-      return 'withheld while the agent is checked';
+      return 'withheld while the agent is tested';
   }
 }
 
@@ -1171,13 +1171,15 @@ export type WatchRunStartedAnswer = z.infer<typeof WatchRunStartedAnswer>;
 
 // POST /v1/testbench/runs/:id/answers, each answer's verdict and the run
 // after them. verdict and status are read as text, so one this CLI does
-// not know is printed as it came.
+// not know is printed as it came. aiJudged is on a verdict SealKeeper's AI
+// judge gave, whose detail is never printed.
 export const WatchRunAnswersAnswer = z.object({
   verdicts: z.array(
     z.object({
       testId: z.int().min(1),
       verdict: z.string(),
       detail: z.string().nullable().optional(),
+      aiJudged: z.boolean().optional(),
     }),
   ),
   run: z.object({

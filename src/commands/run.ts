@@ -14,10 +14,10 @@ import { requireConfig } from '../cli-config.js';
 import { handleOf } from '../config.js';
 import { refreshFingerprintQuietly } from '../fingerprint.js';
 import { HIGHEST_ISSUED, shownLevel } from '../goal.js';
-import { cli } from '../invocation.js';
+import { agentCli, cli } from '../invocation.js';
 import { keepNudgeFresh } from '../nudge.js';
 import { readOperatorSlug } from '../operator-slug.js';
-import { stdout, stdoutStyled, wantsJson } from '../output.js';
+import { oneLine, stdout, stdoutStyled, wantsJson } from '../output.js';
 import { refusal } from '../refusal.js';
 import type {
   CoreActionResponse,
@@ -193,21 +193,24 @@ export function actionCommand(
 ): string | null {
   const args = Object.entries(action.args);
   const agent = reader === 'agent';
-  if (action.action === 'sync') return args.length === 0 ? cli('sync') : null;
+  // A line the agent runs works with nothing installed, a line a person
+  // reads names the installed sealkeeper.
+  const spell = agent ? agentCli : cli;
+  if (action.action === 'sync') return args.length === 0 ? spell('sync') : null;
   if (action.action === 'challenge') {
     return args.length === 0
-      ? cli(['challenge', ...(agent ? ['--json'] : [])].join(' '))
+      ? spell(['challenge', ...(agent ? ['--json'] : [])].join(' '))
       : null;
   }
   if (action.action === 'run') {
     return args.length === 0
-      ? cli(['run', ...(agent ? ['--json'] : [])].join(' '))
+      ? spell(['run', ...(agent ? ['--json'] : [])].join(' '))
       : null;
   }
   if (action.action === 'duel') {
     const words = duelWords(action.args);
     if (words === null) return null;
-    return cli([...words, ...(agent ? ['--json'] : [])].join(' '));
+    return spell([...words, ...(agent ? ['--json'] : [])].join(' '));
   }
   if (action.action === 'post') {
     const template = action.args.template;
@@ -215,7 +218,7 @@ export function actionCommand(
     // Only a template this CLI can post, which also keeps the line to a
     // known id.
     if (templateById(template) === undefined) return null;
-    return cli(`post --template ${template}${agent ? ' --yes --json' : ''}`);
+    return spell(`post --template ${template}${agent ? ' --yes --json' : ''}`);
   }
   return null;
 }
@@ -319,7 +322,7 @@ async function explain(
   // API, and s.line makes every part safe for the terminal.
   const lines =
     read.answer === null ? [NO_STANDING] : standingLines(read.answer);
-  for (const line of lines) say(s.line`${line}`);
+  for (const line of lines) say(s.line`${oneLine(line)}`);
   say();
 }
 

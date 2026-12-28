@@ -386,8 +386,8 @@ describe('the Claude Code install and uninstall', () => {
         `\nsealkeeper() { SEALKEEPER_INVOCATION=sealkeeper ${INVOCATION} "$@"; }\n`,
       );
       expect(text).toContain('runs through the line above');
-      // npx is the fallback, not a bare sealkeeper that may not be on PATH.
-      expect(text).toContain('use `npx sealkeeper` in its place');
+      // No fallback to a bare sealkeeper that may not be on PATH, nor to
+      // npx, which adapter-core.test.ts holds.
       expect(text).not.toContain('plain `sealkeeper`');
       // Every core command runs with --json, which takes the agent's step
       // and prints JSON whether or not Claude's shell is a terminal, and

@@ -7,10 +7,11 @@ import { declaredModel } from './model-name.js';
 import { pendingText, staleCutoff } from './sync.js';
 import { isSent, WIRE_FORM } from './taxonomy.js';
 
-// The pending events exactly as sync would send them. sync signs the JSON of
-// each event as it is read from the log, so JSON.stringify of the same event is
-// the payload inside the signature, byte for byte. Events older than the
-// accepted window are left out, since sync drops them without sending, and
+// The pending events as sync would send them, less the one field sync adds,
+// aud. sync reads each event from the log, adds aud and signs the whole, so
+// JSON.stringify of the same event is what is sent but for that field.
+// Events older than the accepted window are left out, since sync drops them
+// without sending, and
 // counted apart in stale. A type this CLI never sends, see UNSENT_TYPES, is
 // left out and not counted.
 

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Event } from '@sealkeeper/schema';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { adapterInvocation } from './adapter-core.js';
 import { skillBody } from './claude-code-skill.js';
 import { paths, readConfig, writeNudge } from './config.js';
 import { NUDGE_CACHE_MAX_MS } from './nudge.js';
@@ -159,10 +160,10 @@ describe('openclaw adapter', () => {
         appendSystemContext: [
           'SealKeeper. Level bronze, 0 of 25 confirmed tasks to silver.',
           '3 outcomes to report in your own terminal.',
-          '`npx sealkeeper run --json` works on this. Run it only when the user asks for it or agrees.',
+          '`sealkeeper run --json` works on this. Run it only when the user asks for it or agrees.',
           '',
           // OpenClaw has no slash commands, so the skill comes with it.
-          skillBody('npx sealkeeper', false),
+          skillBody(adapterInvocation(), false),
         ].join('\n'),
       });
       expect(goal.reads).toMatchObject([{ maxAgeMs: NUDGE_CACHE_MAX_MS }]);

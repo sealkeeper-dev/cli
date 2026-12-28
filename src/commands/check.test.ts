@@ -251,7 +251,7 @@ describe('sealkeeper check', () => {
     expect(r.code).toBe(1);
     expect(r.out).toBe(
       withheldLines(
-        'FAIL no SEAL, withheld while the agent is suspended since 2026-10-12 09:00 UTC after its task checks failed, a passing recheck lifts it, need a current SEAL',
+        'FAIL no SEAL, withheld while the agent is suspended since 2026-10-12 09:00 UTC after its task tests failed, a passing recheck lifts it, need a current SEAL',
       ),
     );
   });

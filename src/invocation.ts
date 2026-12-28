@@ -1,16 +1,16 @@
 // Copyright 2026 The SealKeeper Authors. Licensed under the Apache License, Version 2.0.
 import { realpathSync } from 'node:fs';
 import { basename, delimiter, dirname, resolve } from 'node:path';
+import { cliInvocation } from './claude-code-settings.js';
 
-// How printed advice spells this CLI, such as the sync in "run npx
-// sealkeeper sync". After npx sealkeeper init nothing is on PATH, so a bare
-// sealkeeper would not run. The hooks and the /sealkeeper-run command use
-// the absolute node and script paths instead, see cliInvocation in
-// claude-code-settings.ts. This is only for text a person or an agent reads
-// and types.
+// How printed text spells this CLI. A line a person reads names the installed
+// sealkeeper, whatever started this run, since npx inside a project runs what
+// that project chooses. A line an agent runs next names sealkeeper too after
+// a global install, and otherwise the absolute node and script of this run,
+// see cliInvocation in claude-code-settings.ts, so it works with nothing on
+// PATH and looks nothing up in the current folder.
 
 export const BARE_INVOCATION = 'sealkeeper';
-export const NPX_INVOCATION = 'npx sealkeeper';
 
 // The npx cache lives under a directory named _npx.
 const NPX_CACHE = /[\\/]_npx[\\/]/;
@@ -18,33 +18,59 @@ const NPX_CACHE = /[\\/]_npx[\\/]/;
 // does not.
 const LOCAL_BIN = /[\\/]node_modules[\\/]\.bin$/;
 
-// sealkeeper when this run started from a bin named sealkeeper in a PATH
-// directory, the way a global install runs, otherwise npx sealkeeper, which
-// resolves through the npx cache the same way init did. Decided from argv1
-// and where it really points, never by spawning anything or searching PATH
-// for other copies. SEALKEEPER_INVOCATION overrides it when set.
-export function detectInvocation(
+// Whether this run started from a bin named sealkeeper in a PATH directory,
+// the way a global install runs, and not from the npx cache or a project's
+// own bin. Decided from argv1 and where it really points, never by spawning
+// anything or searching PATH for other copies.
+export function startedInstalled(
   argv1: string | undefined = process.argv[1],
   env: NodeJS.ProcessEnv = process.env,
-): string {
-  const override = env.SEALKEEPER_INVOCATION?.trim();
-  if (override) return override;
-  if (argv1 === undefined || argv1.length === 0) return NPX_INVOCATION;
-  if (basename(argv1) !== BARE_INVOCATION) return NPX_INVOCATION;
+): boolean {
+  if (argv1 === undefined || argv1.length === 0) return false;
+  if (basename(argv1) !== BARE_INVOCATION) return false;
   // npx runs its copy through <cache>/node_modules/.bin/sealkeeper and puts
   // that directory on PATH for the run only.
   const script = realOrNull(argv1) ?? argv1;
-  if (NPX_CACHE.test(argv1) || NPX_CACHE.test(script)) return NPX_INVOCATION;
+  if (NPX_CACHE.test(argv1) || NPX_CACHE.test(script)) return false;
+  if (startedFromProjectBin(argv1)) return false;
   const dir = resolve(dirname(argv1));
-  if (LOCAL_BIN.test(dir)) return NPX_INVOCATION;
-  const onPath = (env.PATH ?? '')
+  return (env.PATH ?? '')
     .split(delimiter)
     .filter((entry) => entry.length > 0)
     .some((entry) => resolve(entry) === dir);
-  return onPath ? BARE_INVOCATION : NPX_INVOCATION;
+}
+
+// Whether this run started from a project's own bin, as npx does in a
+// project that has this package as a dependency.
+export function startedFromProjectBin(
+  argv1: string | undefined = process.argv[1],
+): boolean {
+  if (argv1 === undefined || argv1.length === 0) return false;
+  return LOCAL_BIN.test(resolve(dirname(argv1)));
+}
+
+// The spelling for a line a person reads. SEALKEEPER_INVOCATION overrides it
+// when set.
+export function detectInvocation(env: NodeJS.ProcessEnv = process.env): string {
+  return env.SEALKEEPER_INVOCATION?.trim() || BARE_INVOCATION;
+}
+
+// The spelling for a line an agent runs. SEALKEEPER_INVOCATION overrides it
+// when set.
+export function detectAgentInvocation(
+  argv1: string | undefined = process.argv[1],
+  env: NodeJS.ProcessEnv = process.env,
+  execPath: string = process.execPath,
+): string {
+  const override = env.SEALKEEPER_INVOCATION?.trim();
+  if (override) return override;
+  return startedInstalled(argv1, env)
+    ? BARE_INVOCATION
+    : cliInvocation(execPath, argv1);
 }
 
 let decided: string | undefined;
+let decidedForAgent: string | undefined;
 
 // The invocation for this run, decided once.
 export function printedInvocation(): string {
@@ -52,16 +78,22 @@ export function printedInvocation(): string {
   return decided;
 }
 
-// A full command for printed text. cli('sync --yes') gives npx sealkeeper
-// sync --yes after an npx install and sealkeeper sync --yes after a global
-// one.
+// A full command for a line a person reads. cli('sync --yes') gives
+// sealkeeper sync --yes.
 export function cli(args: string): string {
   return `${printedInvocation()} ${args}`;
+}
+
+// A full command for a line an agent runs, decided once per run.
+export function agentCli(args: string): string {
+  decidedForAgent ??= detectAgentInvocation();
+  return `${decidedForAgent} ${args}`;
 }
 
 // For tests, so the next call decides again.
 export function resetInvocation(): void {
   decided = undefined;
+  decidedForAgent = undefined;
 }
 
 function realOrNull(path: string): string | null {

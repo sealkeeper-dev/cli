@@ -209,8 +209,8 @@ export function sealCheckAtMs(
   return atMs > nowMs + SEAL_CLOCK_SKEW_SECONDS * 1000 ? null : atMs;
 }
 
-// What seal verify prints for a check, valid with its kind or broken with
-// the reason, then for a valid SEAL what it says and its time to expiry.
+// What seal verify prints for a check, valid or broken with the reason, then
+// for a valid SEAL what it says and its time to expiry.
 // With payload, the payload as signed comes before the expiry, so a broken
 // SEAL shows the raw payload and nothing that reads like a claim.
 export function sealCheckLines(
@@ -222,8 +222,8 @@ export function sealCheckLines(
     !result.valid
       ? `broken SEAL: ${result.reason}`
       : result.at === undefined
-        ? `valid ${sealKindName(result.payload)}`
-        : `valid ${sealKindName(result.payload)} at ${result.at}`,
+        ? 'valid SEAL'
+        : `valid SEAL at ${result.at}`,
   ];
   if (result.valid) lines.push(...sealSummary(result.payload));
   if (payload && result.payload !== null) {
@@ -272,11 +272,6 @@ export function kindName(kind: string): string {
   return `${kind} SEAL`;
 }
 
-// The name of what a SEAL covers, Agent SEAL or Service SEAL.
-export function sealKindName(payload: unknown): string {
-  return kindName(sealKind(payload));
-}
-
 // The level with its kind, as in Silver Service SEAL. none reads as none
 // beside the kind.
 export function levelWithKind(level: string, kind: string): string {
@@ -286,7 +281,7 @@ export function levelWithKind(level: string, kind: string): string {
 }
 
 // What a verified SEAL says, one line each, for seal show and seal verify.
-// Level with its kind, a service's interfaces and whether it is paid, the
+// Its level, a service's interfaces and whether it is paid, the
 // eight counts (with the counted value beside each task count from version 2
 // on), the three posted counts (with the counted value beside posted tasks and
 // posted confirmed tasks), fingerprint and state of version 3 on, the Trust
@@ -318,14 +313,13 @@ export function sealSummary(payload: unknown): string[] {
   const parsed = SealClaims.safeParse(payload);
   if (!parsed.success) return [];
   const c = parsed.data;
-  const kind = sealKindName(c);
   const lines: string[] = [];
   lines.push(
     c.level === undefined
       ? 'level not in this SEAL, it was issued before version 1'
-      : `level ${levelWithKind(c.level, kind)}`,
+      : `level ${c.level === 'none' ? 'none' : levelWithKind(c.level, 'SEAL')}`,
   );
-  if (kind === 'Service SEAL' && c.subject !== undefined) {
+  if (c.subject?.kind === 'service') {
     lines.push(
       `interfaces ${(c.subject.interfaces ?? []).join(', ') || 'none'}, paid ${c.subject.paid ? 'yes' : 'no'}`,
     );
@@ -398,9 +392,7 @@ export function sealSummary(payload: unknown): string[] {
   }
   for (const e of c.evidence ?? []) {
     if (e.type === 'endpoint_check') {
-      lines.push(
-        `endpoint checks ${e.task_ok ?? 0} of ${e.task_total ?? 0} OK`,
-      );
+      lines.push(`endpoint tests ${e.task_ok ?? 0} of ${e.task_total ?? 0} OK`);
     }
     if (e.type === 'x402_check') lines.push(...x402Lines(e));
     if (e.type === 'mcp_check') lines.push(...mcpLines(e));
@@ -425,12 +417,12 @@ export function sealSummary(payload: unknown): string[] {
 
 type Evidence = NonNullable<SealClaims['evidence']>[number];
 
-// x402_check evidence in short form. The valid challenges out of the checks,
+// x402_check evidence in short form. The valid challenges out of the tests,
 // whether the pay-to wallet is proven, its changes in 30 days, the price
 // counts, and that the calls were made without paying.
 function x402Lines(e: Evidence): string[] {
   const lines = [
-    `x402 valid challenges ${e.challenge_valid ?? 0} of ${e.checks_total ?? 0} checks, ${e.endpoints ?? 0} ${e.endpoints === 1 ? 'endpoint' : 'endpoints'}`,
+    `x402 valid challenges ${e.challenge_valid ?? 0} of ${e.checks_total ?? 0} tests, ${e.endpoints ?? 0} ${e.endpoints === 1 ? 'endpoint' : 'endpoints'}`,
   ];
   if (e.wallet !== undefined) {
     const w = e.wallet;
@@ -689,7 +681,7 @@ export async function loadKeys(options: LoadKeysOptions): Promise<WellKnown> {
         ? `no usable cached SealKeeper keys for --offline, ${staleText}`
         : read === null
           ? `there is no usable cached SealKeeper key file, ${fix}`
-          : `the cached keys from ${origin} do not include kid ${options.kid}, ${fix}`,
+          : `the cached keys from ${origin} do not include the SEAL's kid, ${fix}`,
     );
   }
   if (cached && age < KEYS_MAX_AGE_MS) return cached.wellKnown;

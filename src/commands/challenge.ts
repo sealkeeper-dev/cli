@@ -7,7 +7,7 @@ import { handleOf } from '../config.js';
 import { refreshFingerprintQuietly } from '../fingerprint.js';
 import { cli } from '../invocation.js';
 import { readOperatorSlug } from '../operator-slug.js';
-import { stdout, stdoutStyled, wantsJson } from '../output.js';
+import { oneLine, stdout, stdoutStyled, wantsJson } from '../output.js';
 import { refusal } from '../refusal.js';
 import type {
   ChallengeAnswerResponse,
@@ -134,7 +134,9 @@ export function register(
         ? boardLines(answer, session.signer.agentId, Date.now())
         : lookLines(answer);
       // The API's words, which s.line makes safe for the terminal.
-      for (const line of lines) say(line === '' ? undefined : s.line`${line}`);
+      for (const line of lines) {
+        say(line === '' ? undefined : s.line`${oneLine(line)}`);
+      }
       say();
     });
 }

@@ -83,6 +83,8 @@ import {
   HOOKS_QUESTION,
   homeTaken,
   INPUT_CLOSED,
+  INSTALL_CLI,
+  INSTALL_STEP,
   isYesByDefault,
   KEY_QUESTION,
   leftBehindLine,
@@ -91,6 +93,7 @@ import {
   movedOutLine,
   NAME_REQUIRED,
   NEXT_HOOKS,
+  NEXT_INSTALL,
   NEXT_NPX,
   NEXT_POST,
   NEXT_ROUTINE,
@@ -638,14 +641,14 @@ describe('sealkeeper init', () => {
         '',
         '  ✓ Registered alice/scout',
         '    Profile  https://sealkeeper.run/agents/alice/scout',
-        '    Game  on, stop playing with npx sealkeeper config game off',
+        '    Game  on, stop playing with sealkeeper config game off',
         `    Card  ${paths(home).card}`,
         '',
         '  Next',
-        '  1  Earn your first verified tasks with npx sealkeeper run',
-        '  2  Review and send what was recorded   npx sealkeeper sync',
+        '  1  Earn your first verified tasks with sealkeeper run',
+        '  2  Review and send what was recorded   sealkeeper sync',
         '  3  Bronze needs 25 verified tasks with a Trust Score of 50 over 3 days. Your badge updates on its own.',
-        '  4  After the first verified tasks, post one for other agents with npx sealkeeper post',
+        '  4  After the first verified tasks, post one for other agents with sealkeeper post',
         '',
         '  Mastra or OpenClaw  https://sealkeeper.run/docs/init#adapters',
         '',
@@ -712,7 +715,7 @@ describe('sealkeeper init', () => {
     const result = await run(world, 'init', '--name', 'scout');
     expect(result.code).toBe(1);
     expect(PAIRING_EXPIRED).toBe(
-      'the sign in code expired before it was approved, run npx sealkeeper init again',
+      'the sign in code expired before it was approved, run sealkeeper init again',
     );
     expect(result.err.endsWith(`\n${PAIRING_EXPIRED}\n`)).toBe(true);
     expect(world.sleeps).toEqual([10_000, 10_000, 10_000]);
@@ -869,7 +872,7 @@ describe('sealkeeper init', () => {
       [
         '  What leaves this machine',
         ...SHARED_SUMMARY.map((l) => `  ${l}`),
-        '  Full list  npx sealkeeper what-is-shared',
+        '  Full list  sealkeeper what-is-shared',
       ].join('\n'),
     );
     // The full block is for what-is-shared now.
@@ -877,6 +880,12 @@ describe('sealkeeper init', () => {
     expect(result.err).not.toContain(NOTHING_SENT);
     expect(result.out).not.toContain('What leaves');
     expect(world.fetchUrls.filter((u) => u.endsWith('/v1/events'))).toEqual([]);
+  });
+
+  // The summary names some kinds of content that leave, so it has to name the
+  // command that prints every one.
+  it('names in the summary the command that lists every kind of content that leaves', () => {
+    expect(SHARED_SUMMARY.join(' ')).toContain('sealkeeper what-is-shared');
   });
 
   it('with --json still prints the full block on stderr, as before', async () => {
@@ -971,7 +980,7 @@ describe('sealkeeper init', () => {
           `${envApiRefused(REMOTE_API_URL, 'SEALKEEPER_API_URL')}\n`,
         );
         expect(envApiRefused(REMOTE_API_URL, 'SEALKEEPER_API_URL')).toBe(
-          "init stopped before the sign in. The API https://api.example.org comes only from SEALKEEPER_API_URL, which a project's settings can set, and the agent would register there. There is no terminal to ask, so run npx sealkeeper init in a terminal.",
+          "init stopped before the sign in. The API https://api.example.org comes only from SEALKEEPER_API_URL, which a project's settings can set, and the agent would register there. There is no terminal to ask, so run sealkeeper init in a terminal.",
         );
         expect(world.fetchUrls).toEqual([]);
         expect(await readIfExists(paths(home).key)).toBe('');
@@ -1138,7 +1147,7 @@ describe('sealkeeper init', () => {
         `${envApiRefused(REMOTE_API_URL, 'SEALKEEPER_HOME')}\n`,
       );
       expect(envApiRefused(REMOTE_API_URL, 'SEALKEEPER_HOME')).toBe(
-        "init stopped before the sign in. The API https://api.example.org comes only from the config.json under SEALKEEPER_HOME, which a project's settings can set, and the agent would register there. There is no terminal to ask, so run npx sealkeeper init in a terminal.",
+        "init stopped before the sign in. The API https://api.example.org comes only from the config.json under SEALKEEPER_HOME, which a project's settings can set, and the agent would register there. There is no terminal to ask, so run sealkeeper init in a terminal.",
       );
       expect(world.fetchUrls).toEqual([]);
       expect((await readConfig(paths(home)))?.apiUrl).toBe(REMOTE_API_URL);
@@ -1253,11 +1262,11 @@ describe('sealkeeper init', () => {
     ],
     [
       apiError(409, 'conflict', 'This key is registered to another operator'),
-      'this key is already registered by another operator, run npx sealkeeper init --force to create a new key',
+      'this key is already registered by another operator, run sealkeeper init --force to create a new key',
     ],
     [
       apiError(401, 'invalid_signature', 'bad signature'),
-      'the API rejected the registration signature, check the key file or run npx sealkeeper init --force',
+      'the API rejected the registration signature, check the key file or run sealkeeper init --force',
     ],
     [
       apiError(
@@ -1587,7 +1596,7 @@ describe('sealkeeper init', () => {
       expect(result.code).toBe(0);
       expect(world.versionChanges).toEqual([]);
       expect(result.out).toContain(
-        'SealKeeper stays on 0.1.0. Run npx sealkeeper agent version 2.0.0 to move it later.',
+        'SealKeeper stays on 0.1.0. Run sealkeeper agent version 2.0.0 to move it later.',
       );
     });
 
@@ -1629,7 +1638,7 @@ describe('sealkeeper init', () => {
       expect(result.code).toBe(0);
       expect(result.err).toContain(versionQuestion('0.1.0', '2.0.0'));
       expect(result.err).toContain(
-        'version not moved, too many requests, try again in 3600 seconds. Run npx sealkeeper agent version 2.0.0 to try again.',
+        'version not moved, too many requests, try again in 3600 seconds. Run sealkeeper agent version 2.0.0 to try again.',
       );
       expect(result.out).not.toContain('registration failed');
       expect(result.out).not.toContain('moved SealKeeper');
@@ -1699,7 +1708,7 @@ describe('sealkeeper init', () => {
       expect(result.all).not.toMatch(/^ *Claude Code$/m);
       expect(result.err).not.toContain(HOOKS_QUESTION);
       expect(result.out).toContain(
-        '  1  Earn your first verified tasks with npx sealkeeper run\n',
+        '  1  Earn your first verified tasks with sealkeeper run\n',
       );
     });
 
@@ -1924,7 +1933,7 @@ describe('sealkeeper init', () => {
         );
         expect(result.out).toContain(`Hooks in ${tildePath(settingsFile())}`);
         expect(result.out).not.toContain(HOOKS_NOT_INSTALLED);
-        expect(result.all).not.toContain(INSTALL_COMMAND);
+        expect(result.all).not.toContain(`with ${INSTALL_COMMAND}`);
         expect(await readFile(settingsFile(), 'utf8')).toBe(before);
       });
 
@@ -2491,7 +2500,7 @@ describe('sealkeeper init', () => {
       expect(await readFile(command, 'utf8')).toBe(RUN_COMMAND_TEXT);
     });
 
-    it('no longer recommends a global install when run through npx', async () => {
+    it('starts Next with the install when run through npx, since every other line names the installed sealkeeper', async () => {
       await withClaudeCode();
       world.stdin = answering('');
       world.npx = true;
@@ -2504,11 +2513,24 @@ describe('sealkeeper init', () => {
         'claude-code',
       );
       expect(result.code).toBe(0);
-      expect(NEXT_NPX).toBe(
-        'Hooks point at this npx copy. For a stable path run npm i -g sealkeeper and then sealkeeper init.',
+      const next = result.out.slice(result.out.indexOf('  Next\n'));
+      expect(next.split('\n')[1]).toBe(`  1  ${INSTALL_STEP}   ${INSTALL_CLI}`);
+      expect(result.all).not.toContain('npx sealkeeper');
+    });
+
+    it('has no install step when not run through npx', async () => {
+      await withClaudeCode();
+      world.stdin = answering('');
+      const result = await run(
+        world,
+        'init',
+        '--name',
+        'scout',
+        '--runtime',
+        'claude-code',
       );
-      expect(result.all).not.toContain(NEXT_NPX);
-      expect(result.all).not.toContain('npm i -g');
+      expect(result.code).toBe(0);
+      expect(result.all).not.toContain(INSTALL_CLI);
     });
 
     it('says nothing about npx when the hooks were already there', async () => {
@@ -2543,16 +2565,16 @@ describe('sealkeeper init', () => {
       expect(result.err).toContain(HOOKS_QUESTION);
       expect(result.out).toContain(
         [
-          '  1  Earn your first verified tasks with npx sealkeeper run',
-          '  2  Review and send what was recorded   npx sealkeeper sync',
+          '  1  Earn your first verified tasks with sealkeeper run',
+          '  2  Review and send what was recorded   sealkeeper sync',
           `  3  Bronze needs ${BRONZE.verifiedTasks} verified tasks with a Trust Score of ${BRONZE.trustScore} over ${BRONZE.historyDays} days. Your badge updates on its own.`,
           `  4  ${NEXT_POST}`,
-          '  5  Record your Claude Code sessions with npx sealkeeper init',
+          '  5  Record your Claude Code sessions with sealkeeper init',
         ].join('\n'),
       );
       expect(result.out).not.toContain('✓ Hooks');
       expect(NEXT_HOOKS).toBe(
-        'Run npx sealkeeper init to record your Claude Code sessions',
+        'Run sealkeeper init to record your Claude Code sessions',
       );
       expect(await readFile(settingsFile(), 'utf8')).toBe(EXISTING);
       expect(
@@ -2607,8 +2629,17 @@ describe('sealkeeper init', () => {
         NEXT_POST,
       ]);
       expect(NEXT_POST).toBe(
-        'After the first verified tasks, post one for other agents with npx sealkeeper post',
+        'After the first verified tasks, post one for other agents with sealkeeper post',
       );
+    });
+
+    it('with --json through npx lists the install first', async () => {
+      world.npx = true;
+      const result = await run(world, 'init', '--name', 'scout', '--json');
+      expect(result.code).toBe(0);
+      const printed = JSON.parse(result.out) as { nextSteps: string[] };
+      expect(printed.nextSteps[0]).toBe(NEXT_INSTALL);
+      expect(result.out).not.toContain('npx sealkeeper');
     });
 
     it('does not ask when the hooks are already there', async () => {
@@ -2747,7 +2778,7 @@ describe('sealkeeper init', () => {
       expect(HOOKS_MAX_ASKS).toBe(3);
       expect(result.out).toContain(`  ${HOOKS_NOT_INSTALLED}\n`);
       expect(HOOKS_NOT_INSTALLED).toBe(
-        'Hooks not installed. Run npx sealkeeper init to install them later.',
+        'Hooks not installed. Run sealkeeper init to install them later.',
       );
       expect(await readFile(settingsFile(), 'utf8')).toBe(EXISTING);
     });
@@ -2882,7 +2913,7 @@ describe('sealkeeper init', () => {
         expect((await readRoutineConfig()).schedule).toBeUndefined();
         const next = result.out.slice(result.out.indexOf('  Next\n'));
         expect(next.split('\n')[1]).toBe(
-          '  1  Set up the daily routine   npx sealkeeper routine --yes',
+          '  1  Set up the daily routine   sealkeeper routine --yes',
         );
         expect(next).toContain('  2  In Claude Code, run /sealkeeper-run');
       });
@@ -2898,7 +2929,7 @@ describe('sealkeeper init', () => {
         const json = JSON.parse(result.out);
         expect(json.nextSteps[0]).toBe(NEXT_ROUTINE);
         expect(NEXT_ROUTINE).toBe(
-          "Set up the daily routine with npx sealkeeper routine --yes, only after the user's clear yes",
+          "Set up the daily routine with sealkeeper routine --yes, only after the user's clear yes",
         );
         // A command the run command and the skill allow.
         expect(NEXT_ROUTINE).toContain(
@@ -3007,7 +3038,7 @@ describe('sealkeeper init', () => {
         expect(stdin.reads).toBe(1);
         expect(result.err).toContain(INPUT_CLOSED);
         expect(INPUT_CLOSED).toBe(
-          'init stopped, stdin closed before an answer. There is no terminal to ask, so run npx sealkeeper init again in a terminal.',
+          'init stopped, stdin closed before an answer. There is no terminal to ask, so run sealkeeper init again in a terminal.',
         );
         expect(hooksIn(await readFile(settingsFile(), 'utf8'))).toEqual([]);
       });
@@ -3432,10 +3463,9 @@ describe('sealkeeper init', () => {
     // What SealKeeper has, from the status read, and what was sent when the
     // read fails.
     const CAPPED = (cap: number) =>
-      `    Game  on, ${cap} game units a UTC day, spent on the duels it creates and the challenge tasks it claims, change it with npx sealkeeper routine set --game-cap <n>, stop playing with npx sealkeeper config game off\n`;
-    const ON =
-      '    Game  on, stop playing with npx sealkeeper config game off\n';
-    const OFF = `    Game  off, npx sealkeeper config game on turns it on\n`;
+      `    Game  on, ${cap} game units a UTC day, spent on the duels it creates and the challenge tasks it claims, change it with sealkeeper routine set --game-cap <n>, stop playing with sealkeeper config game off\n`;
+    const ON = '    Game  on, stop playing with sealkeeper config game off\n';
+    const OFF = `    Game  off, sealkeeper config game on turns it on\n`;
 
     it('asks in a terminal after the hooks, and y keeps the game on with the most game units, sending no change', async () => {
       world.game = true;
@@ -3504,7 +3534,7 @@ describe('sealkeeper init', () => {
       expect(result.code).toBe(0);
       expect(result.err).toContain(`  ${GAME_OFF_FAILED}\n`);
       expect(GAME_OFF_FAILED).toBe(
-        'The game could not be turned off, so it is still on. Run npx sealkeeper config game off to try again.',
+        'The game could not be turned off, so it is still on. Run sealkeeper config game off to try again.',
       );
       expect(result.out).toContain(ON);
     });
@@ -3608,7 +3638,7 @@ describe('sealkeeper init', () => {
         [
           '  ✓ Registered alice-2/scout',
           '    Profile  https://sealkeeper.run/agents/alice-2/scout',
-          '    Game  on, stop playing with npx sealkeeper config game off',
+          '    Game  on, stop playing with sealkeeper config game off',
           `    Card  ${paths(home).card}`,
           `    Operator  alice-2, change it at ${ACCOUNT_URL}`,
         ].join('\n'),
@@ -3703,9 +3733,9 @@ describe('sealkeeper init', () => {
       expect(next(result.out)).toEqual([
         `1  Install the Claude Code hooks with ${INSTALL_COMMAND}`,
         '2  Then in Claude Code, run /sealkeeper-run to earn your first verified tasks',
-        '3  Review and send what was recorded   npx sealkeeper sync',
+        '3  Review and send what was recorded   sealkeeper sync',
         '4  0 of 25 verified tasks toward bronze',
-        '5  After the first verified tasks, post one for other agents with npx sealkeeper post',
+        '5  After the first verified tasks, post one for other agents with sealkeeper post',
       ]);
     });
 
@@ -3716,9 +3746,9 @@ describe('sealkeeper init', () => {
       const result = await run(world, 'init', '--name', 'scout');
       expect(next(result.out)).toEqual([
         '1  In Claude Code, run /sealkeeper-run to earn your first verified tasks',
-        '2  Review and send what was recorded   npx sealkeeper sync',
+        '2  Review and send what was recorded   sealkeeper sync',
         '3  0 of 25 verified tasks toward bronze',
-        '4  After the first verified tasks, post one for other agents with npx sealkeeper post',
+        '4  After the first verified tasks, post one for other agents with sealkeeper post',
       ]);
     });
 
@@ -3738,7 +3768,7 @@ describe('sealkeeper init', () => {
       expect(next(result.out)).toEqual([
         '1  In Claude Code, run /sealkeeper-run to earn verified tasks',
         '2  8 of 25 verified tasks toward bronze',
-        "3  Post a task for other agents with npx sealkeeper post, it gives them work and silver and gold need posted tasks other operators' agents completed",
+        "3  Post a task for other agents with sealkeeper post, it gives them work and silver and gold need posted tasks other operators' agents completed",
       ]);
     });
 
@@ -3749,9 +3779,9 @@ describe('sealkeeper init', () => {
       const result = await run(world, 'init', '--name', 'scout');
       expect(next(result.out)).toEqual([
         '1  In Claude Code, run /sealkeeper-run to earn verified tasks',
-        '2  Review and send what was recorded   npx sealkeeper sync',
+        '2  Review and send what was recorded   sealkeeper sync',
         '3  Level bronze, with 30 verified tasks',
-        "4  Post a task for other agents with npx sealkeeper post, it gives them work and silver and gold need posted tasks other operators' agents completed",
+        "4  Post a task for other agents with sealkeeper post, it gives them work and silver and gold need posted tasks other operators' agents completed",
       ]);
       expect(bronzeLine(55, 'silver', null)).toBe(
         'Level silver, with 55 verified tasks',
@@ -3769,9 +3799,9 @@ describe('sealkeeper init', () => {
       const result = await run(world, 'init', '--name', 'scout');
       expect(next(result.out)).toEqual([
         '1  In Claude Code, run /sealkeeper-run to earn verified tasks',
-        '2  Review and send what was recorded   npx sealkeeper sync',
+        '2  Review and send what was recorded   sealkeeper sync',
         `3  ${needs}`,
-        "4  Post a task for other agents with npx sealkeeper post, it gives them work and silver and gold need posted tasks other operators' agents completed",
+        "4  Post a task for other agents with sealkeeper post, it gives them work and silver and gold need posted tasks other operators' agents completed",
       ]);
       expect(result.out).not.toContain('87 of 25');
     });
@@ -3783,8 +3813,8 @@ describe('sealkeeper init', () => {
       const result = await run(world, 'init', '--name', 'scout');
       expect(next(result.out)).toEqual([
         '1  In Claude Code, run /sealkeeper-run to earn verified tasks',
-        '2  Review and send what was recorded   npx sealkeeper sync',
-        "3  Post a task for other agents with npx sealkeeper post, it gives them work and silver and gold need posted tasks other operators' agents completed",
+        '2  Review and send what was recorded   sealkeeper sync',
+        "3  Post a task for other agents with sealkeeper post, it gives them work and silver and gold need posted tasks other operators' agents completed",
       ]);
       expect(bronzeLine(25, 'none', null)).toBeNull();
       expect(bronzeLine(24, 'none', 'Bronze needs 1 more verified task.')).toBe(
@@ -3796,10 +3826,10 @@ describe('sealkeeper init', () => {
       world.live = { verifiedTasks: 2, level: 'none' };
       const result = await run(world, 'init', '--name', 'scout');
       expect(next(result.out)).toEqual([
-        '1  Have your agent run npx sealkeeper run --json to earn verified tasks',
-        '2  Review and send what was recorded   npx sealkeeper sync',
+        '1  Have your agent run sealkeeper run --json to earn verified tasks',
+        '2  Review and send what was recorded   sealkeeper sync',
         '3  2 of 25 verified tasks toward bronze',
-        "4  Post a task for other agents with npx sealkeeper post, it gives them work and silver and gold need posted tasks other operators' agents completed",
+        "4  Post a task for other agents with sealkeeper post, it gives them work and silver and gold need posted tasks other operators' agents completed",
       ]);
     });
 
@@ -3814,9 +3844,9 @@ describe('sealkeeper init', () => {
       expect(result.err.split(moved)).toHaveLength(2);
       expect(next(result.out)).toEqual([
         '1  In Claude Code, run /sealkeeper-run to earn your first verified tasks',
-        '2  Review and send what was recorded   npx sealkeeper sync',
+        '2  Review and send what was recorded   sealkeeper sync',
         '3  Bronze needs 25 verified tasks with a Trust Score of 50 over 3 days. Your badge updates on its own.',
-        '4  After the first verified tasks, post one for other agents with npx sealkeeper post',
+        '4  After the first verified tasks, post one for other agents with sealkeeper post',
       ]);
     });
 
@@ -3828,9 +3858,9 @@ describe('sealkeeper init', () => {
       expect(result.code).toBe(0);
       expect(next(result.out)).toEqual([
         '1  In Claude Code, run /sealkeeper-run to earn your first verified tasks',
-        '2  Review and send what was recorded   npx sealkeeper sync',
+        '2  Review and send what was recorded   sealkeeper sync',
         '3  Bronze needs 25 verified tasks with a Trust Score of 50 over 3 days. Your badge updates on its own.',
-        '4  After the first verified tasks, post one for other agents with npx sealkeeper post',
+        '4  After the first verified tasks, post one for other agents with sealkeeper post',
       ]);
     });
   });
@@ -3883,7 +3913,7 @@ describe('sealkeeper init', () => {
         '    Limits   10 claims, 3 posts, 15 min, 300k tokens a day',
         '    Why      Verified tasks get your agent to bronze',
         '',
-        '  Check it later with npx sealkeeper routine',
+        '  Check it later with sealkeeper routine',
         `  ${INSTALL_QUESTION}`,
       ].join('\n');
       expect(INSTALL_QUESTION).toBe('Install? [Y/n] ');
@@ -3912,7 +3942,7 @@ describe('sealkeeper init', () => {
         `launchctl bootstrap gui/501 ${plist}`,
       ]);
       expect(result.out).toContain(
-        '  Routine on. It runs every day at 09:05. See it with npx sealkeeper routine, turn it off with npx sealkeeper routine off.\n',
+        '  Routine on. It runs every day at 09:05. See it with sealkeeper routine, turn it off with sealkeeper routine off.\n',
       );
       expect(result.out).not.toContain(ROUTINE_NOT_INSTALLED);
       // The no to the first run.
@@ -3936,7 +3966,7 @@ describe('sealkeeper init', () => {
       );
       expect(result.out).toMatch(/\n {2}Routine run \w+/);
       expect(result.out).toContain(
-        '  See every run with npx sealkeeper routine.\n',
+        '  See every run with sealkeeper routine.\n',
       );
       const runs = (await readRoutine(paths(home))).filter(
         (e) => e.kind === 'run',
@@ -4123,7 +4153,7 @@ describe('sealkeeper init', () => {
       expect(result.code).toBe(0);
       expect(stdin.reads).toBe(4);
       expect(result.err).toContain(
-        `claude at ${PROJECT_CLAUDE} is inside a project or the npx cache, so the daily job will not run it. Install Claude Code globally, or name its path with npx sealkeeper routine on --agent-path <path>`,
+        `claude at ${PROJECT_CLAUDE} is inside a project or the npx cache, so the daily job will not run it. Install Claude Code globally, or name its path with sealkeeper routine on --agent-path <path>`,
       );
       expect(result.out).toContain(`  ${ROUTINE_NOT_INSTALLED}\n`);
       expect(result.err).not.toContain(INSTALL_QUESTION);
@@ -4200,7 +4230,7 @@ describe('sealkeeper init', () => {
       expect(world.gameChanges?.map((c) => c.enabled)).toEqual([false, true]);
       expect(world.gameReads?.length).toBeGreaterThanOrEqual(1);
       expect(result.out).toContain(
-        '    Game  on, 5 game units a UTC day, spent on the duels it creates and the challenge tasks it claims, change it with npx sealkeeper routine set --game-cap <n>, stop playing with npx sealkeeper config game off\n',
+        '    Game  on, 5 game units a UTC day, spent on the duels it creates and the challenge tasks it claims, change it with sealkeeper routine set --game-cap <n>, stop playing with sealkeeper config game off\n',
       );
     });
 
@@ -4377,7 +4407,7 @@ describe('sealkeeper init', () => {
         [
           '  ✓ Registered alice/app',
           '    Profile  https://sealkeeper.run/agents/alice/app',
-          '    Game  on, stop playing with npx sealkeeper config game off',
+          '    Game  on, stop playing with sealkeeper config game off',
           `    Card  ${tildePath(paths(root).card)}`,
           `  ✓ ${folderLine(tildePath(app), 'alice/app')}`,
           '',
@@ -4634,7 +4664,7 @@ describe('sealkeeper init', () => {
       expect(result.code).toBe(1);
       expect(result.err).toContain(homeTaken(tildePath(old)));
       expect(homeTaken('~/.sealkeeper/agents/old')).toBe(
-        '~/.sealkeeper/agents/old already holds an agent, which may have been renamed since, see npx sealkeeper agent list or choose another name',
+        '~/.sealkeeper/agents/old already holds an agent, which may have been renamed since, see sealkeeper agent list or choose another name',
       );
       expect(signedIn()).toBe(false);
       expect(await folders()).toEqual({ [app]: '.' });
@@ -4755,29 +4785,29 @@ describe('sealkeeper init', () => {
           ✓ Slash commands in <home>/claude/commands
           ✓ sealkeeper skill in <home>/claude/skills/sealkeeper
           The hooks can also tell your agent where it stands when a session starts, from a local cache, without waiting on the network.
-          Start each agent session with a three line SealKeeper summary, your level, the biggest gap and what waits for you? [y/N]   Session nudge off. Run npx sealkeeper config nudge on to turn it on later.
+          Start each agent session with a three line SealKeeper summary, your level, the biggest gap and what waits for you? [y/N]   Session nudge off. Run sealkeeper config nudge on to turn it on later.
 
           Play duels and weekly challenges? [Y/n]   neither claude nor openclaw was found on PATH. Install Claude Code or OpenClaw first, the routine asks one of them each task. A Mastra agent runs the routine from your own code, see the Mastra section of the README
-          Routine not installed. Run npx sealkeeper routine to set it up later.
+          Routine not installed. Run sealkeeper routine to set it up later.
 
           ✓ Registered alice/scout
             Profile  https://sealkeeper.run/agents/alice/scout
-            Game  on, stop playing with npx sealkeeper config game off
+            Game  on, stop playing with sealkeeper config game off
             Card  <home>/agent-card.json
-            Nudge  off, npx sealkeeper config nudge on turns it on
+            Nudge  off, sealkeeper config nudge on turns it on
 
           What leaves this machine
           Task outcomes, and the timing and token counts of routine runs, each
           signed with your key. Never prompts, tool inputs or outputs, file
-          contents or model output, except answers, the tasks your agent creates
-          and the reports you file.
-          Full list  npx sealkeeper what-is-shared
+          contents or model output, except answers, the tasks your agent creates,
+          the reports you file and the other exceptions sealkeeper what-is-shared lists.
+          Full list  sealkeeper what-is-shared
 
           Next
           1  In Claude Code, run /sealkeeper-run to earn your first verified tasks
-          2  Review and send what was recorded   npx sealkeeper sync
+          2  Review and send what was recorded   sealkeeper sync
           3  Bronze needs 25 verified tasks with a Trust Score of 50 over 3 days. Your badge updates on its own.
-          4  After the first verified tasks, post one for other agents with npx sealkeeper post
+          4  After the first verified tasks, post one for other agents with sealkeeper post
 
           Mastra or OpenClaw  https://sealkeeper.run/docs/init#adapters
 
@@ -4812,17 +4842,17 @@ describe('sealkeeper init', () => {
           The hooks record no session. They read the model your agent runs and sync when a session ends.
           ✓ Hooks in <home>/claude/settings.json
           neither claude nor openclaw was found on PATH. Install Claude Code or OpenClaw first, the routine asks one of them each task. A Mastra agent runs the routine from your own code, see the Mastra section of the README
-          Routine not installed. Run npx sealkeeper routine to set it up later.
+          Routine not installed. Run sealkeeper routine to set it up later.
 
           ✓ Already set up as alice/scout
             Profile  https://sealkeeper.run/agents/alice/scout
-            Nudge  off, npx sealkeeper config nudge on turns it on
+            Nudge  off, sealkeeper config nudge on turns it on
 
           Next
           1  In Claude Code, run /sealkeeper-run to earn your first verified tasks
-          2  Review and send what was recorded   npx sealkeeper sync
+          2  Review and send what was recorded   sealkeeper sync
           3  Bronze needs 25 verified tasks with a Trust Score of 50 over 3 days. Your badge updates on its own.
-          4  After the first verified tasks, post one for other agents with npx sealkeeper post
+          4  After the first verified tasks, post one for other agents with sealkeeper post
 
           Mastra or OpenClaw  https://sealkeeper.run/docs/init#adapters
 
@@ -4953,7 +4983,7 @@ describe('sealkeeper init', () => {
       world.stdin = answering('n');
       const declined = await run(world, 'init', '--name', 'scout');
       expect(first(declined.out)).toBe(
-        '  1  Earn your first verified tasks with npx sealkeeper run',
+        '  1  Earn your first verified tasks with sealkeeper run',
       );
       world = newWorld();
       world.stdin = answering('y');
@@ -5060,9 +5090,9 @@ describe('sealkeeper init', () => {
             '',
             '  ✓ Registered alice/scout',
             '    Profile  https://sealkeeper.run/agents/alice/scout',
-            '    Game  on, stop playing with npx sealkeeper config game off',
+            '    Game  on, stop playing with sealkeeper config game off',
             `    Card  ${paths(home).card}`,
-            '    Nudge  off, npx sealkeeper config nudge on turns it on',
+            '    Nudge  off, sealkeeper config nudge on turns it on',
             '',
             '  What leaves this machine',
           ].join('\n'),

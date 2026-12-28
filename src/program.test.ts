@@ -163,7 +163,7 @@ describe('sealkeeper cli', () => {
     const { code, out, err } = await run('status');
     expect(code).toBe(1);
     expect(out).toBe('');
-    expect(err).toBe('not initialised, run npx sealkeeper init\n');
+    expect(err).toBe('not initialised, run sealkeeper init\n');
   });
 
   it('--json also works after the command name', async () => {

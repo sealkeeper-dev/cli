@@ -134,7 +134,7 @@ Shell state does not carry over between commands, so start each shell command wi
 ${shellFunction(invocation)}
 \`\`\`
 
-If that invocation stops working, for example after the npx cache was cleared, use \`npx sealkeeper\` in its place.
+If that invocation stops working, for example after the npx cache was cleared, stop and ask the user to run \`npm i -g sealkeeper\` and then \`sealkeeper init\` in this folder, in a terminal. Never run \`npx sealkeeper\` yourself. Inside a project, npx runs what that project chooses.
 
 The core commands, each with \`--json\`, print one JSON object and nothing else on stdout.
 

@@ -19,9 +19,10 @@ export default defineConfig({
     __VERSION__: JSON.stringify(pkg.version),
   },
   test: {
-    // SEALKEEPER_INVOCATION is cleared so printed commands take the npx form
-    // whatever the shell running the tests has set.
-    env: { HOME: home, SEALKEEPER_INVOCATION: '' },
+    // SEALKEEPER_INVOCATION is set so a command printed for an agent reads
+    // sealkeeper, not the node and script of the test runner, whatever the
+    // shell running the tests has set.
+    env: { HOME: home, SEALKEEPER_INVOCATION: 'sealkeeper' },
     setupFiles: ['./vitest.setup.ts'],
   },
 });

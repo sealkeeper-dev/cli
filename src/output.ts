@@ -3,21 +3,50 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Command } from 'commander';
 import type { Styled } from './style.js';
 
-// Control characters other than tab and line feed, DEL, the C1 controls and
-// the bidi overrides. Text from the API or from other agents' tasks reaches
-// the terminal, where these could move the cursor, rewrite the clipboard
-// (OSC 52), fake a link or reorder what a person reads.
+// The characters escaped in text output, all but tab and line feed. The
+// Unicode categories control, format, private use, unassigned and lone
+// surrogate, the line and paragraph separators, every default ignorable
+// character, such as the zero width, tag and variation selector ones and the
+// Hangul fillers, and the blank braille pattern. A text or emoji variation
+// selector right after a pictograph is kept, since many emoji are written with
+// one. Text from the API or from other agents' tasks reaches the terminal,
+// where these could move the cursor, rewrite the clipboard (OSC 52), fake a
+// link, reorder what a person reads or hide words from them.
 const UNSAFE =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching them is the point
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+  /(?![\t\n])(?!(?<=\p{Extended_Pictographic})[\ufe0e\ufe0f])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
-// Shows each unsafe character as a \uXXXX escape. JSON.stringify already
-// escapes C0 controls, so the rest can only sit inside JSON strings, where
-// the escape means the same character and --json output stays valid.
+// Each escape is the \uXXXX form of its UTF-16 units, which means the same
+// inside a JSON string, so --json output stays valid.
+const escaped = (text: string) =>
+  Array.from(
+    { length: text.length },
+    (_, i) => `\\u${text.charCodeAt(i).toString(16).padStart(4, '0')}`,
+  ).join('');
+
 export function terminalSafe(text: string): string {
-  return text.replace(
-    UNSAFE,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  return text.replace(UNSAFE, escaped);
+}
+
+// The characters of UNSAFE that end a line, a carriage return with no line feed
+// after it and the line and paragraph separators.
+const LINE_ENDS = /\r(?!\n)|[\u2028\u2029]/g;
+
+const dropUnsafe = (text: string) =>
+  text.replace(LINE_ENDS, ' ').replace(UNSAFE, '');
+
+// A JSON value with the characters terminalSafe escapes left out of every
+// text and key in it, and a space for one that ends a line, so no two words
+// join. For an answer handed to a program, which would read an escape as the
+// character.
+export function withoutUnsafe(value: unknown): unknown {
+  if (typeof value === 'string') return dropUnsafe(value);
+  if (Array.isArray(value)) return value.map(withoutUnsafe);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, v]) => [
+      dropUnsafe(key),
+      withoutUnsafe(v),
+    ]),
   );
 }
 
@@ -47,6 +76,14 @@ const quiet = new AsyncLocalStorage<true>();
 
 export function quietly<T>(fn: () => T): T {
   return quiet.run(true, fn);
+}
+
+// Text for one line of a command's output, a line feed inside it escaped, so
+// no value in the line can start a line of its own.
+export const oneLine = (text: string) => text.replaceAll('\n', escaped);
+
+export function stdoutLine(text: string): void {
+  stdout(oneLine(text));
 }
 
 export function stderr(text: string): void {

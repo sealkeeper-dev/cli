@@ -155,7 +155,7 @@ describe('logout', () => {
       'logged out, removed credential.json, status.json, config.json',
     );
     expect(out).toContain(`kept the key at ${p.key}`);
-    expect(out).toContain('run npx sealkeeper init to sign in again');
+    expect(out).toContain('run sealkeeper init to sign in again');
   });
 
   it('--delete-key without --yes deletes nothing and exits 1', async () => {
@@ -166,7 +166,7 @@ describe('logout', () => {
     expect(err).toContain(`--delete-key would delete the key at ${p.key}`);
     expect(err).toContain(agentId);
     expect(err).toContain(
-      'Nothing was deleted. Run npx sealkeeper logout --delete-key --yes to go ahead.',
+      'Nothing was deleted. Run sealkeeper logout --delete-key --yes to go ahead.',
     );
     for (const file of [...SESSION(), p.key]) {
       expect(await exists(file)).toBe(true);
@@ -490,7 +490,7 @@ describe('logout', () => {
       [
         `--delete-key would delete the key at ${p.key}, any copies of it and the log at ${p.log} along with the local session.`,
         'The identity of this agent would be gone for good and its track record could not be extended.',
-        'Nothing was deleted. Run npx sealkeeper logout --delete-key --yes to go ahead.',
+        'Nothing was deleted. Run sealkeeper logout --delete-key --yes to go ahead.',
         '',
       ].join('\n'),
     );

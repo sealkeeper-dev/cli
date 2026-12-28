@@ -805,16 +805,16 @@ describe('sealWithheldOf', () => {
     expect(
       withheldText({ kind: 'suspended', since: '2026-10-12T09:00:00.000Z' }),
     ).toBe(
-      'withheld while the agent is suspended since 2026-10-12 09:00 UTC after its task checks failed, a passing recheck lifts it',
+      'withheld while the agent is suspended since 2026-10-12 09:00 UTC after its task tests failed, a passing recheck lifts it',
     );
     expect(withheldText({ kind: 'suspended', since: null })).toBe(
-      'withheld while the agent is suspended after its task checks failed, a passing recheck lifts it',
+      'withheld while the agent is suspended after its task tests failed, a passing recheck lifts it',
     );
     expect(withheldText({ kind: 'no_recent_check' })).toBe(
-      'withheld until the agent passes a task check again',
+      'withheld until the agent passes a task test again',
     );
     expect(withheldText({ kind: 'checking' })).toBe(
-      'withheld while the agent is checked',
+      'withheld while the agent is tested',
     );
   });
 });

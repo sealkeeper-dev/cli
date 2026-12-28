@@ -136,7 +136,7 @@ describe('sealkeeper declare', () => {
   it('exits 2, says how to log in and sends nothing with no key', async () => {
     const r = await run('declare', 'example.com/weather');
     expect(r.code).toBe(2);
-    expect(r.err).toContain('not logged in, run npx sealkeeper login');
+    expect(r.err).toContain('not logged in, run sealkeeper login');
     expect(sent).toEqual([]);
   });
 

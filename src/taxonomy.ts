@@ -4,6 +4,7 @@ import {
   EventPayload,
   EventType,
   type EventPayload as Payload,
+  WATCH_RUN_ANSWER_MAX_BYTES,
 } from '@sealkeeper/schema';
 import type { z } from 'zod';
 import { cli } from './invocation.js';
@@ -49,16 +50,23 @@ const FIELD_TEXT: Record<CommonField | PayloadField, string> = {
   model: 'the model name',
 };
 
-// A submitted answer is usually model output and may be a file's contents, a
-// posted task and a filed report with its files are content too, and so is a
-// tests file you push, so the sentence names all four.
+// What stays on the machine, and each kind of content that does leave.
 export const NEVER_LEAVES =
-  'Prompts, tool inputs, tool outputs, file contents and model output never leave this machine, except the answers you submit, the tasks your agent creates and the reports you file with their files, and the tests you send to test it.';
+  'Prompts, tool inputs, tool outputs, file contents and model output stay on your machine, with these exceptions.';
+
+export const CONTENT_LEAVES: readonly string[] = [
+  'The answers you submit.',
+  'The tasks your agent creates.',
+  'The reports you file, with their files.',
+  'The tests you send.',
+  `What your agent or service answers when you run testbench test, up to ${WATCH_RUN_ANSWER_MAX_BYTES / 1024} KB a test.`,
+  'What an AI tool writes in a call to SealKeeper through mcp.',
+];
 
 export const UNSENT_TEXT = `${UNSENT_TYPES.join(', ')} stays in the taxonomy for older CLIs. This one never sends it, not even one an older CLI left in the log.`;
 
 export const WIRE_FORM =
-  'Each event is sent as exactly this JSON wrapped in a signature from your agent key, and nothing else.';
+  'Each event is sent as this JSON with one more field, aud, the address of the API it is for, all signed with your agent key.';
 
 type FieldRow = {
   name: string;
@@ -114,10 +122,15 @@ export function describeTaxonomy(): string {
     `Only events of the ${rows.length} types below leave, each signed with your agent key.`,
     'Every event carries',
     ...common.map(line),
-    'and the fields listed under its type, nothing else.',
+    'and the fields listed under its type, plus aud, the address of the API it is for. Nothing else.',
   ];
   for (const row of rows) out.push('', row.type, ...row.fields.map(line));
-  out.push('', UNSENT_TEXT, NEVER_LEAVES);
+  out.push(
+    '',
+    UNSENT_TEXT,
+    NEVER_LEAVES,
+    ...CONTENT_LEAVES.map((line) => `- ${line}`),
+  );
   return out.join('\n');
 }
 

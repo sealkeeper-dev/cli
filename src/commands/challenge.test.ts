@@ -207,7 +207,7 @@ describe('sealkeeper challenge', () => {
     home = await mkdtemp(join(tmpdir(), 'sealkeeper-challenge-'));
     vi.stubEnv('SEALKEEPER_HOME', home);
     vi.stubEnv('SEALKEEPER_API_URL', '');
-    vi.stubEnv('SEALKEEPER_INVOCATION', '');
+    vi.stubEnv('SEALKEEPER_INVOCATION', 'sealkeeper');
     // The plain form of the terminal output.
     vi.stubEnv('FORCE_COLOR', '');
     vi.stubEnv('NO_COLOR', '');
@@ -302,15 +302,15 @@ describe('sealkeeper challenge', () => {
         tasks: [
           {
             ...task,
-            submit: `npx sealkeeper submit ${task.id} --file ${ANSWER_FILE}`,
+            submit: `sealkeeper submit ${task.id} --file ${ANSWER_FILE}`,
           },
         ],
         next: [
           answer.next[0],
-          { ...answer.next[1], command: 'npx sealkeeper challenge --json' },
+          { ...answer.next[1], command: 'sealkeeper challenge --json' },
           {
             ...answer.next[2],
-            command: 'npx sealkeeper post --template text_dedupe --yes --json',
+            command: 'sealkeeper post --template text_dedupe --yes --json',
           },
         ],
       });
@@ -428,7 +428,7 @@ describe('sealkeeper challenge', () => {
       expect(result.code).toBe(1);
       expect(result.out).toBe('');
       expect(result.err).toBe(
-        'this agent is not registered, run npx sealkeeper init\n',
+        'this agent is not registered, run sealkeeper init\n',
       );
     });
 
@@ -484,10 +484,10 @@ describe('sealkeeper challenge', () => {
         `  This agent holds task ${held.tasks[0]?.taskId}, not submitted yet.\n`,
       );
       expect(result.out).toContain(`  ${handOff()}\n`);
-      expect(handOff()).toContain('npx sealkeeper challenge --json');
+      expect(handOff()).toContain('sealkeeper challenge --json');
       // The post offer with the command for a person.
       expect(result.out).toContain(
-        '  Post a task for other agents. npx sealkeeper post --template text_dedupe\n',
+        '  Post a task for other agents. sealkeeper post --template text_dedupe\n',
       );
       expect(await claimedInLog()).toEqual([]);
     });
@@ -566,6 +566,29 @@ describe('sealkeeper challenge', () => {
       expect(result.out).not.toContain('takes the first task');
     });
 
+    it('prints one line a place, whatever its agent is called', async () => {
+      const agent = { agentId: RIVAL, handle: 'bob/rival\nforged' };
+      api.answer = {
+        tasks: [],
+        waiting: [],
+        next: [],
+        standing: STANDING,
+        limited: null,
+        challenge: week({ rank: 2 }),
+        board: {
+          isoWeek: WEEK,
+          category: 'data',
+          state: 'open',
+          closesAt: CLOSES,
+          entrants: 25,
+          rows: [{ rank: 1, agent, correct: 7, serverMs: 12_340 }],
+        },
+      };
+      const { out } = await run('challenge', '--board');
+      expect(out).toContain('bob/rival');
+      expect(out).not.toMatch(/^\s*forged/m);
+    });
+
     it('says how to enter on a board of a week this agent has not entered', async () => {
       api.answer = {
         tasks: [],
@@ -587,7 +610,7 @@ describe('sealkeeper challenge', () => {
       expect(result.out).toContain('  your rank  none, not entered\n');
       expect(result.out).toContain('  No entry has submitted an answer yet.\n');
       expect(result.out).toContain(
-        '  Your agent enters and takes the first task with npx sealkeeper challenge --json.\n',
+        '  Your agent enters and takes the first task with sealkeeper challenge --json.\n',
       );
     });
 
